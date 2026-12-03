@@ -293,12 +293,18 @@ void renderer::render_light_pass_() {
                               -1.0f, -1.0f, 1.0f};
         gl_api::uniform_matrix_3fv(g_light.u_pixel_to_ndc, 1, 0, mat);
     }
+    // 多盏灯先加进光图，再统一合成。
+    // 如果这里关着混合，后画的灯会直接覆盖前一盏，
+    // 光斑交叠处就会出现一条硬边。
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE);
     gl_api::draw_arrays_instanced(GL_TRIANGLE_STRIP, 0, 4,
                                   static_cast<gl_api::int_t>(lights_.size()));
+    glDisable(GL_BLEND);
     gl_api::bind_vertex_array(0);
     unbind_render_target_();
 
- // ---- 合成：光图加色叠回场景 ----
+    // ---- 合成：光图加色叠回场景 ----
     if (!g_light.comp_ready) {
         const char* cvs = R"(#version 330 core
 layout(location = 0) in vec2 a_corner;
