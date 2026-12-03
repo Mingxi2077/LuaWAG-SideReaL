@@ -43,6 +43,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <new>
 #include <optional>
 #include <string>
 #include <vector>
@@ -1079,6 +1080,140 @@ float read_vertex_number(lua_State* L, int tbl, const char* field, int vtx) {
     const double v = static_cast<double>(lua_tonumber(L, -1));
     lua_pop(L, 1);
     return static_cast<float>(v);
+}
+
+constexpr char instance_batch_type[] = "SideReaL.InstanceBatch";
+
+struct instance_batch {
+    std::uint64_t image;
+    int count;
+    float width;
+    float height;
+
+    // Positions and validation workspace share the lifetime of the Lua userdata.
+    float* positions() { return reinterpret_cast<float*>(this + 1); }
+};
+
+int batch_index(lua_State* L, int arg, int lower, int upper) {
+    const double n = luaL_checknumber(L, arg);
+    if (!(n >= lower && n <= upper && std::floor(n) == n)) {
+        luaL_argerror(L, arg, "integer outside the instance range");
+    }
+    return static_cast<int>(n);
+}
+
+bool batch_float(double n) {
+    constexpr double limit = std::numeric_limits<float>::max();
+    return n >= -limit && n <= limit;
+}
+
+instance_batch* check_instance_batch(lua_State* L) {
+    return static_cast<instance_batch*>(luaL_checkudata(L, 1, instance_batch_type));
+}
+
+int l_instance_set_positions(lua_State* L) {
+    auto* batch = check_instance_batch(L);
+    const int first = batch_index(L, 2, 1, batch->count + 1) - 1;
+    luaL_checktype(L, 3, LUA_TTABLE);
+    float* const positions = batch->positions();
+    float* const staged = positions + batch->count * 2;
+    if (!lua_isnoneornil(L, 4)) {
+        const int length = 2 * batch_index(L, 4, 0, batch->count - first);
+        for (int i = 0; i < length; ++i) {
+            lua_rawgeti(L, 3, i + 1);
+            const double n = lua_tonumber(L, -1);
+            if (lua_type(L, -1) != LUA_TNUMBER || !batch_float(n)) {
+                return luaL_error(L, "set_positions: entry %d must be a finite float", i + 1);
+            }
+            staged[i] = static_cast<float>(n);
+            lua_pop(L, 1);
+        }
+        std::copy_n(staged, length, positions + 2 * first);
+        return 0;
+    }
+    const std::size_t length = lua_objlen(L, 3);
+    if (length % 2 != 0 || length > static_cast<std::size_t>(batch->count - first) * 2) {
+        return luaL_argerror(L, 3, "expected x,y pairs within batch capacity");
+    }
+    // A Lua table with holes can report a valid-looking prefix length.
+    // Validate its keys as well so a malformed update cannot commit that prefix.
+    std::size_t seen = 0;
+    int first_invalid = std::numeric_limits<int>::max();
+    lua_pushnil(L);
+    while (lua_next(L, 3)) {
+        const double key = lua_tonumber(L, -2);
+        if (lua_type(L, -2) != LUA_TNUMBER || !(key >= 1 && key <= length && std::floor(key) == key)) {
+            return luaL_argerror(L, 3, "expected a dense array of x,y pairs");
+        }
+        const int index = static_cast<int>(key);
+        const double n = lua_tonumber(L, -1);
+        if (lua_type(L, -1) != LUA_TNUMBER || !batch_float(n)) {
+            first_invalid = std::min(first_invalid, index);
+        } else {
+            staged[index - 1] = static_cast<float>(n);
+        }
+        ++seen;
+        lua_pop(L, 1);
+    }
+    if (seen != length) return luaL_argerror(L, 3, "expected a dense array of x,y pairs");
+    if (first_invalid != std::numeric_limits<int>::max()) {
+        return luaL_error(L, "set_positions: entry %d must be a finite float", first_invalid);
+    }
+    if (length) std::memcpy(positions + first * 2, staged, length * sizeof(float));
+    return 0;
+}
+
+int instance_draw(lua_State* L) {
+    auto* batch = check_instance_batch(L);
+    auto& eng = engine_of(L);
+    if (!eng.draws_allowed()) return luaL_error(L, "instance batch draw outside a render hook");
+    constexpr double max_layer = 9007199254740991.0;
+    const double layer = luaL_checknumber(L, 2);
+    if (!(layer >= -max_layer && layer <= max_layer && std::floor(layer) == layer)) {
+        return luaL_argerror(L, 2, "expected an exact integer layer");
+    }
+    const double z = luaL_checknumber(L, 3);
+    if (!std::isfinite(z)) return luaL_argerror(L, 3, "depth must be finite");
+    const int first = lua_isnoneornil(L, 4) ? 0 : batch_index(L, 4, 1, batch->count + 1) - 1;
+    const int remaining = batch->count - first;
+    const int count = lua_isnoneornil(L, 5) ? remaining : batch_index(L, 5, 0, remaining);
+    eng.renderer().draw_instances(batch->image, static_cast<std::int64_t>(layer), z,
+                                  batch->width, batch->height, batch->positions() + first * 2,
+                                  static_cast<std::size_t>(count));
+    return 0;
+}
+
+int l_instance_draw(lua_State* L) {
+    return call_on_lua_thread(L, instance_draw);
+}
+
+int l_new_instance_batch(lua_State* L) {
+    lua_Integer handle = 0;
+    if (!exact_handle(luaL_checknumber(L, 1), handle)) {
+        return luaL_argerror(L, 1, "expected an exact non-negative image handle");
+    }
+    const auto image = static_cast<std::uint64_t>(handle);
+    double texture_w = 0, texture_h = 0;
+    if (image && !engine_of(L).renderer().image_pixel_size(image, texture_w, texture_h)) {
+        return luaL_argerror(L, 1, "image handle is no longer valid");
+    }
+    constexpr std::size_t bytes_per_instance = 4 * sizeof(float);
+    constexpr int max_count = (std::numeric_limits<int>::max() - sizeof(instance_batch))
+                              / bytes_per_instance;
+    const int count = batch_index(L, 2, 0, max_count);
+    const double width = luaL_checknumber(L, 3);
+    const double height = luaL_checknumber(L, 4);
+    if (!batch_float(width) || !batch_float(height)) {
+        return luaL_error(L, "new_instance_batch dimensions must be finite floats");
+    }
+    void* storage = lua_newuserdata(L, sizeof(instance_batch) + count * bytes_per_instance);
+    auto* batch = new (storage) instance_batch{image, count, static_cast<float>(width),
+                                               static_cast<float>(height)};
+    new (batch->positions()) float[static_cast<std::size_t>(count) * 4];
+    std::fill_n(batch->positions(), count * 2, 0.0f);
+    luaL_getmetatable(L, instance_batch_type);
+    lua_setmetatable(L, -2);
+    return 1;
 }
 
 // -----------------------------------------------------------------------------
@@ -4539,6 +4674,18 @@ void register_primitives(state& st, wag::engine& eng) {
 
 
     lua_createtable(L, 0, 0);
+    if (luaL_newmetatable(L, instance_batch_type)) {
+        lua_newtable(L);
+        lua_pushcfunction(L, l_instance_set_positions);
+        lua_setfield(L, -2, "set_positions");
+        lua_pushcfunction(L, l_instance_draw);
+        lua_setfield(L, -2, "draw");
+        lua_setfield(L, -2, "__index");
+        lua_pushstring(L, instance_batch_type);
+        lua_setfield(L, -2, "__metatable");
+    }
+    lua_pop(L, 1);
+    WAG_SET_FN(L, new_instance_batch);
     (lua_pushcclosure(L, (&l_draw_image), 0), lua_setfield(L, -2, "draw_image"));
  // 四任意点（纯位置版）：draw_vertices 的扁平糖，与 draw_image 共用 collect_quad
     (lua_pushcclosure(L, (&l_draw_quad), 0), lua_setfield(L, -2, "draw_quad"));

@@ -59,8 +59,8 @@ void renderer::set_render_space(const space::rect& r) noexcept {
 // 光通道（灾后恢复版；目标/遮挡者/带已拆到同目录）
 // =============================================================================
 
+#if defined(WAG_HAVE_SDL3)
 namespace {
-
 
 struct light_gl_state {
     gl_api::uint_t prog = 0;
@@ -169,10 +169,6 @@ void renderer::render_light_pass_() {
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
 
-    if (!g_light.inst_ready) {
-        gl_api::gen_vertex_arrays(1, &g_light.vao);
-        gl_api::gen_buffers(1, &g_light.quad);
-        gl_api::gen_buffers(1, &g_light.inst);
     std::uint64_t fill = 0;
     for (const light::light& l : lights_) {
         const double r = (l.radius > 0.0f) ? (static_cast<double>(l.radius) * 0.5)
@@ -193,6 +189,10 @@ void renderer::render_light_pass_() {
         }
     }
 
+    if (!g_light.inst_ready) {
+        gl_api::gen_vertex_arrays(1, &g_light.vao);
+        gl_api::gen_buffers(1, &g_light.quad);
+        gl_api::gen_buffers(1, &g_light.inst);
         gl_api::bind_vertex_array(g_light.vao);
         const float quad[8] = {0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f};
         gl_api::bind_buffer(gl_api::array_buffer, g_light.quad);
@@ -346,6 +346,7 @@ void main() {
     glDisable(GL_SCISSOR_TEST);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE);
+    gl_api::blend_equation_separate(gl_api::func_add, gl_api::func_add);
     gl_api::use_program(g_light.comp_prog);
     gl_api::bind_vertex_array(g_light.comp_vao);
     gl_api::active_texture(0x84C0);
@@ -536,5 +537,14 @@ void main() { frag = v_color; }
 
 
 
+
+#else
+bool renderer::light_load_shader(const std::string&, std::string& err) {
+    err = "本构建没有 GL 光照通道";
+    return false;
+}
+
+void renderer::render_light_pass_() { lights_.clear(); }
+#endif
 
 } // namespace wag::draw

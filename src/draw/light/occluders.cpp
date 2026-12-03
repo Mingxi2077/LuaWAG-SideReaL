@@ -120,6 +120,7 @@ std::size_t renderer::occluder_count() const noexcept {
 //  绘制顺序：depth 大的先画、小的后画（近的覆盖远的）。
 // =============================================================================
 
+#if defined(WAG_HAVE_SDL3)
 void renderer::render_occluder_mask_() {
     const int mw = light::map_width;
     const int mh = light::map_height;
@@ -300,4 +301,6 @@ void renderer::debug_mask_selftest_() {
     occluder_pool_ids_.erase(pool);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 }
+#endif
+
 } // namespace wag::draw

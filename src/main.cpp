@@ -297,7 +297,7 @@ int main(int argc, char** argv) {
         wag::log::write_full_header(header);
     }
 
-    wag::log::record("main", "LuaWAG 启动");
+    wag::log::record("main", "LuaWAG-SideReaL 启动");
 
     // -------------------------------------------------------------------------
     //  诊断导出开关

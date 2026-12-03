@@ -100,13 +100,9 @@ bool renderer::light_commit(const std::string& id, std::string& err) {
             break;
         }
     }
-    if (has_self_only) {
-        render_band_mask_(it->second.from, it->second.to);
-    } else {
-        band_mask_active_ = false;
-    }
+    band_mask_active_ = false;
     // 先把本带之前收集的场景几何发射出去（commit 是"带边界"）。
-    sort_and_emit_draws_();
+    sort_and_emit_draws_(has_self_only ? &it->second : nullptr);
     const std::uint32_t n = static_cast<std::uint32_t>(selected.size());
     if (n > 256 && !warned_light_count_) {
         warned_light_count_ = true;
@@ -169,24 +165,31 @@ renderer::light_stats_snapshot renderer::take_light_stats() noexcept {
 //
 //  【为什么要它】self_only 的光只照"本带自己的对象"；
 //    光 shader 采样一张 RGBA8 掩码，r=覆盖。
-//  【什么时候画】commit 里、sort_and_emit_draws_ 之前（之后 items 就空了）。
-//  【坐标】draw_items 的顶点是**窗口像素**；用 frame_box_ 反算到渲染盒 0..1。
+//  有 self_only 光的 commit 在发射颜色前画掩码，与颜色复用本段位置流和投影。
 //  ⚠️ 带掩码目前仍按 render 空间生成；自定义 light space 与 render 不同时，
 //     self_only 的带掩码会与 light.fs 的采样空间不一致。0.1.1 先保留此限制。
 // =============================================================================
 
+#if defined(WAG_HAVE_SDL3)
 void renderer::render_band_mask_(std::int64_t from, std::int64_t to) {
     const int bw = light::map_width;
     const int bh = light::map_height;
     ensure_render_target_(band_mask_, bw, bh, false);
     bind_render_target_(band_mask_);
+    const GLboolean blend_was = glIsEnabled(GL_BLEND);
     glDisable(GL_BLEND);
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT);
+    // 本带没有几何时，清零的掩码就是 self_only 的零覆盖结果。
+    band_mask_active_ = true;
 
     std::vector<float> tris;
     for (const draw_item& it : draw_items_) {
         if (it.layer < from || it.layer > to) {
+            continue;
+        }
+        if (it.topology == geometry_kind::instances) {
+            emit_instance_geometry_(instance_batches_[it.vertex_begin], white_texture_, true);
             continue;
         }
         if (it.vertex_begin + it.vertex_count > frame_vertices_.size()) {
@@ -197,7 +200,7 @@ void renderer::render_band_mask_(std::int64_t from, std::int64_t to) {
             tris.push_back(a.x);
             tris.push_back(a.y);
         };
-        if (it.topology == 0) {
+        if (it.topology == geometry_kind::fan) {
             for (std::uint32_t k = 1; k + 1 < it.vertex_count; ++k) {
                 push(v[0]);
                 push(v[k]);
@@ -211,7 +214,7 @@ void renderer::render_band_mask_(std::int64_t from, std::int64_t to) {
     }
     if (tris.empty()) {
         unbind_render_target_();
-        band_mask_active_ = false;
+        if (blend_was) glEnable(GL_BLEND);
         return;
     }
 
@@ -219,18 +222,16 @@ void renderer::render_band_mask_(std::int64_t from, std::int64_t to) {
         gl_api::uint_t prog = 0;
         gl_api::uint_t vao = 0;
         gl_api::uint_t vbo = 0;
-        gl_api::int_t u_box = -1;
+        gl_api::int_t u_pixel_to_ndc = -1;
         bool ready = false;
     };
     static resources r;
     if (!r.ready) {
         const char* vs_src = R"(#version 330 core
 layout(location = 0) in vec2 a_pos;
-uniform vec4 u_box;
+uniform mat3 u_pixel_to_ndc;
 void main() {
-    vec2 ndc = vec2((a_pos.x - u_box.x) / max(u_box.z, 1.0),
-                    (a_pos.y - u_box.y) / max(u_box.w, 1.0));
-    gl_Position = vec4(ndc.x * 2.0 - 1.0, 1.0 - ndc.y * 2.0, 0.0, 1.0);
+    gl_Position = vec4((u_pixel_to_ndc * vec3(a_pos, 1.0)).xy, 0.0, 1.0);
 }
 )";
         const char* fs_src = R"(#version 330 core
@@ -249,7 +250,7 @@ void main() { frag = vec4(1.0, 0.0, 0.0, 1.0); }
         gl_api::vertex_attrib_pointer(0, 2, GL_FLOAT, 0, 2 * sizeof(float), nullptr);
         gl_api::enable_vertex_attrib_array(0);
         gl_api::bind_vertex_array(0);
-        r.u_box = gl_api::get_uniform_location(r.prog, "u_box");
+        r.u_pixel_to_ndc = gl_api::get_uniform_location(r.prog, "u_pixel_to_ndc");
         r.ready = true;
     }
 
@@ -259,14 +260,11 @@ void main() { frag = vec4(1.0, 0.0, 0.0, 1.0); }
                         static_cast<gl_api::sizeiptr_t>(tris.size() * sizeof(float)),
                         tris.data(), gl_api::stream_draw);
     gl_api::use_program(r.prog);
-    if (r.u_box >= 0) {
-        gl_api::uniform_4f(r.u_box, frame_box_[0], frame_box_[1],
-                           frame_box_[2], frame_box_[3]);
-    }
+    gl_api::uniform_matrix_3fv(r.u_pixel_to_ndc, 1, GL_FALSE, pixel_to_ndc_);
     gl_api::draw_arrays(GL_TRIANGLES, 0, static_cast<gl_api::int_t>(tris.size() / 2));
     gl_api::bind_vertex_array(0);
     unbind_render_target_();
-    band_mask_active_ = true;
+    if (blend_was) glEnable(GL_BLEND);
 }
 
 void renderer::debug_band_selftest_() {
@@ -443,4 +441,6 @@ void renderer::debug_budget_selftest_() {
     bands_.clear();
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 }
+#endif
+
 } // namespace wag::draw

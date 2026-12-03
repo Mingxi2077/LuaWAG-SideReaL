@@ -24,6 +24,7 @@ add_library(wag_draw STATIC
     gl_api.cpp
     gl_api.hpp
     renderer.cpp
+    renderer_instances.cpp
     renderer_restore.cpp
     light/targets.cpp
     light/occluders.cpp

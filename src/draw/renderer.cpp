@@ -7,7 +7,7 @@
 // · 取回 GL 3.3 入口并建立 GPU 资源；缺入口直接报错；
 // · begin_frame：清屏、设视口/scissor、把窗口坐标盒换算成帧缓冲坐标；
 // · 收集绘制项：draw_image / draw_vertices / draw_mesh / draw_glyphs；
-// · 按 stage → layer → z → 来源 → 混合状态稳定排序后合批 flush；
+// · 段内按 stage → layer → z 稳定排序，同键保留实际提交顺序；
 // · 管理图片族（加载/卸载/帧表/锚点/快照来源）与自定义着色器；
 // · 维护提交/flush/顶点/图元等统计，供诊断读取；
 // · 快照：把 staging 画布拍成可再次加载的图片。
@@ -44,6 +44,7 @@
 // + `SDL_GetError`（SDL_error.h）。
 // ⇒ 零新依赖：这是 SDL3 核心，不是 SDL_image。
 #include <SDL3/SDL_error.h>
+#include <SDL3/SDL_video.h>
 #include <SDL3/SDL_surface.h>
 #include <SDL3/SDL_iostream.h> // SDL_LoadFile（外置 GLSL 探针用）
 #include <SDL3/SDL_timer.h>   // SDL_GetTicks（效果探针的 u_time，仅探针）
@@ -62,6 +63,7 @@
 #include <cstddef>
 #include <cstring>
 #include <limits>   // std::numeric_limits（冻结画面的 layer 取最小值）
+#include <tuple>
 #include <utility>  // std::swap（staged → frozen 是一次交换）
 #include <cmath>
 #include <string>
@@ -557,13 +559,32 @@ void apply_blend_state_(blend_state s) noexcept {
 #endif // WAG_HAVE_SDL3
 
 renderer::~renderer() {
- // 【析构不销毁上下文】
- // 上下文的所有权虽然在本对象，但它的销毁必须发生在**窗口销毁之前**，
- // 而那个顺序属于关闭序列（见 wag::shutdown_sequence 的第 5 步）。
- // 在析构里销毁它会让顺序依赖 C++ 的析构次序，而那是不保证的。
- //
- // 【挂起的纹理也不必在这里删】它们随 GL 上下文一起消失；
- // 而本 vector 随对象一起析构 ⇒ 不泄漏。
+#if defined(WAG_HAVE_SDL3)
+    if (ctx_.is_valid() && SDL_GL_GetCurrentContext() == ctx_.handle) {
+        destroy_context();
+    }
+#endif
+}
+
+void renderer::destroy_context() noexcept {
+#if defined(WAG_HAVE_SDL3)
+    if (!ctx_.is_valid()) return;
+    if (SDL_GL_GetCurrentContext() == ctx_.handle) {
+        if (instance_vao_) gl_api::delete_vertex_arrays(1, &instance_vao_);
+        if (unit_quad_vbo_) gl_api::delete_buffers(1, &unit_quad_vbo_);
+        if (instance_xy_vbo_) gl_api::delete_buffers(1, &instance_xy_vbo_);
+        if (xy_pipeline_.program) gl_api::delete_program(xy_pipeline_.program);
+        if (bounds_pipeline_.program) gl_api::delete_program(bounds_pipeline_.program);
+    }
+    instance_vao_ = unit_quad_vbo_ = instance_xy_vbo_ = 0;
+    xy_pipeline_ = {};
+    bounds_pipeline_ = {};
+    instance_buffer_bytes_ = 0;
+    if (!SDL_GL_DestroyContext(static_cast<SDL_GLContext>(ctx_.handle))) {
+        log::warn("draw", log::format("销毁图形上下文失败", SDL_GetError()));
+    }
+#endif
+    ctx_ = {};
 }
 
 // =============================================================================
@@ -600,8 +621,10 @@ bool renderer::adopt_context(platform::gl_context ctx) {
 void renderer::reset_for_reload() noexcept {
  //：旧 Lua 已经不能再发绘制；把上一代留下的收集队列与粘性状态丢掉。
  // 不做 GPU 操作；下一帧 begin_frame 会重新设 viewport/矩阵。
-    draw_items_.clear();
+    clear_draw_items_();
     frame_vertices_.clear();
+    instance_batches_.clear();
+    instance_stream_.clear();
     batch_vertex_count_ = 0;
     batch_index_count_ = 0;
     state_ = draw_state_override{};
@@ -661,7 +684,8 @@ void renderer::begin_frame(const space::transform& transform,
     const int target_w = (scene_w_ > 0) ? scene_w_ : fb_w;
     const int target_h = (scene_h_ > 0) ? scene_h_ : fb_h;
     ensure_render_target_(scene_target_, target_w, target_h, false);
-    bind_render_target_(scene_target_);
+    // 场景是几何的外层目标；光图/掩码可以独立保存并恢复它。
+    gl_api::bind_framebuffer(gl_api::framebuffer, scene_target_.fbo);
     // 从这里开始，帧缓冲尺寸是**内部目标**，不是输出窗口。
     // 后续 viewport / scissor / framebuffer_box / pixel_to_ndc 全部用它；
     // 输出尺寸只属于 present（output_w_ / output_h_）。
@@ -895,9 +919,6 @@ void renderer::present_frame() {
     if (!ctx_.is_valid() || scene_target_.fbo == 0 || output_w_ <= 0 ||
         output_h_ <= 0) {
         return;
-    }
-    if (target_bound_) {
-        unbind_render_target_();
     }
     ensure_present_resources_();
 
@@ -1673,6 +1694,7 @@ void renderer::init_gl_resources_() {
  // ---- VAO / VBO 与属性布局 ----
  // 【布局 = renderer::vertex 本体】stride = sizeof(vertex)；
  // 四个属性：位置(x,y) / 纹理(u,v) / 颜色(4 字节归一化) / 距离(z，雾用)。
+    init_instance_resources_();
     gl_api::gen_vertex_arrays(1, &vao_);
     gl_api::gen_buffers(1, &vbo_);
     gl_api::gen_buffers(1, &ibo_);
@@ -1745,13 +1767,11 @@ void renderer::collect_primitive_(const vertex* gpu, std::size_t count,
                                   gl_api::uint_t tex, double inv_w, double inv_h,
                                   gl_api::uint_t shader_program) {
  // 顶点进帧顶点池（fan 语义原样保留，发射时才展开 —— 保住档位算术）
-    const std::uint32_t begin = static_cast<std::uint32_t>(frame_vertices_.size());
+    const auto begin = frame_vertices_.size();
     frame_vertices_.insert(frame_vertices_.end(), gpu, gpu + count);
 
     draw_item item;
     item.stage = collect_stage_;
-    item.source = 1; // 脚本绘制（容器来源随容器批加入，值 0）
-    item.topology = 0; // 扇形
     item.layer = layer;
     item.z = z;
     item.tex = tex;
@@ -1773,7 +1793,6 @@ void renderer::collect_primitive_(const vertex* gpu, std::size_t count,
     for (int k = 0; k < 4; ++k) {
         item.params[k] = state_.params[k];
     }
-    item.sequence = ++creation_counter_;
     draw_items_.push_back(item);
     ++stat_primitives_;
 }
@@ -1782,13 +1801,12 @@ void renderer::collect_triangles_(const vertex* gpu, std::size_t count,
                                   std::int64_t layer, double z,
                                   gl_api::uint_t tex, double inv_w, double inv_h,
                                   gl_api::uint_t shader_program) {
-    const std::uint32_t begin = static_cast<std::uint32_t>(frame_vertices_.size());
+    const auto begin = frame_vertices_.size();
     frame_vertices_.insert(frame_vertices_.end(), gpu, gpu + count);
 
     draw_item item;
     item.stage = collect_stage_;
-    item.source = 1;
-    item.topology = 1; // 三角形列表
+    item.topology = geometry_kind::triangles;
     item.layer = layer;
     item.z = z;
     item.tex = tex;
@@ -1810,7 +1828,6 @@ void renderer::collect_triangles_(const vertex* gpu, std::size_t count,
     for (int k = 0; k < 4; ++k) {
         item.params[k] = state_.params[k];
     }
-    item.sequence = ++creation_counter_;
     draw_items_.push_back(item);
     stat_primitives_ += count / 3; // 图元数按"笔"计：三角形列表 = count/3 笔
 }
@@ -1819,37 +1836,14 @@ void renderer::collect_triangles_(const vertex* gpu, std::size_t count,
 // 排序 + 发射（end_frame）—— 批缓冲此时退为"发射目标"
 // =============================================================================
 
-void renderer::sort_and_emit_draws_() {
- // ---- 稳定排序（排序键从高到低）----
- // 画布/目标（常量 screen）→ 阶段 → layer → z → 来源 → 混合状态（未落地）
- // → 创建序。创建序由稳定排序保证（相等键保持收集序 = 后收集的在后
- // = 在上），comparator 里的 sequence 是给未来"跨池创建序"留的锚。
- // 【z 用精确相等比较】z 表达顺序与批处理此消彼长。
+void renderer::sort_and_emit_draws_(const band_def* mask_band) {
+    upload_instance_positions_();
+    if (mask_band) render_band_mask_(mask_band->from, mask_band->to);
+    // 所有入口按实际收集顺序 push_back。同键时稳定排序保留这一顺序。
     std::stable_sort(draw_items_.begin(), draw_items_.end(),
                      [](const draw_item& a, const draw_item& b) {
-                         if (a.stage != b.stage) {
-                             return a.stage < b.stage;
-                         }
-                         if (a.layer != b.layer) {
-                             return a.layer < b.layer;
-                         }
-                         if (a.z != b.z) {
-                             return a.z < b.z;
-                         }
-                         if (a.source != b.source) {
-                             return a.source < b.source;
-                         }
- // 【排序键的一维：混合状态】键序：
- // 画布/目标 → 阶段 → layer → z → 来源 → **混合状态** → 创建序
- // ⇒ 它在创建序**之前**（同 blend 才能连成一批），
- // 在来源**之后**（"同层同 z 内池先脚本后"那条不能被它破坏）。
- // ⚠️ 后果：同一个 (layer, z) 内混用不同混合 ⇒ 引擎按 blend **分组重排**，
- // 不是按调用序 —— 这正是 写的"作者义务"。
-                         if (a.blend != b.blend) {
-                             return static_cast<std::uint8_t>(a.blend) <
-                                    static_cast<std::uint8_t>(b.blend);
-                         }
-                         return a.sequence < b.sequence;
+                         return std::tie(a.stage, a.layer, a.z) <
+                                std::tie(b.stage, b.layer, b.z);
                      });
 
  // ---- 逐项发射进批缓冲 ----
@@ -1877,6 +1871,16 @@ void renderer::sort_and_emit_draws_() {
     }
 
     for (const draw_item& item : draw_items_) {
+        if (item.topology == geometry_kind::instances) {
+            flush_batch_();
+            const auto& batch = instance_batches_[item.vertex_begin];
+            apply_blend_state_(item.blend);
+            emit_instance_geometry_(batch, item.tex ? item.tex : white_texture_, false);
+            ++stat_submissions_;
+            ++stat_flushes_;
+            stat_vertices_ += 4ull * batch.count;
+            continue;
+        }
  // ---- 触发②：纹理或混合状态变了 ⇒ 先把攒的送走，再换状态 ----
  // 【为什么必须在 append 之前】批缓冲里所有顶点共用一套采样器状态 + 混合状态。
         const gl_api::uint_t item_tex =
@@ -1955,7 +1959,7 @@ void renderer::sort_and_emit_draws_() {
         const std::uint16_t base = static_cast<std::uint16_t>(batch_vertex_count_);
         const vertex* src = frame_vertices_.data() + item.vertex_begin;
 
-        if (item.topology == 0) {
+        if (item.topology == geometry_kind::fan) {
  // 扇形：(v0, vk, vk+1)
             const std::size_t n = item.vertex_count;
             for (std::size_t k = 0; k + 2 < n; ++k) {
@@ -1983,8 +1987,10 @@ void renderer::sort_and_emit_draws_() {
 
     flush_batch_(); // 触发③：帧末（把最后一批送走）
 
-    draw_items_.clear();
+    clear_draw_items_();
     frame_vertices_.clear();
+    instance_batches_.clear();
+    instance_stream_.clear();
 }
 
 void renderer::flush_batch_() {
@@ -2026,6 +2032,7 @@ void renderer::flush_batch_() {
  // 【纹理 = 批状态的一员】发射时绑的是 `pending_tex_`（白纹理是它的兜底初值）。
  // 触发②（纹理变化就 flush）在 `sort_and_emit_draws_` 里判；
  // 这里只负责"把当前这套状态送走"。
+    gl_api::active_texture(GL_TEXTURE0);
     gl_api::bind_texture(GL_TEXTURE_2D,
                          (pending_tex_ != 0) ? pending_tex_ : white_texture_);
     if (cs != nullptr) {
@@ -2215,10 +2222,13 @@ void renderer::ensure_staged_snapshot_(int fb_w, int fb_h) {
 }
 
 void renderer::capture_staged_snapshot() {
-#if defined(WAG_HAVE_SDL3)
     if (output_w_ <= 0 || output_h_ <= 0 || !ctx_.is_valid()) {
         return;
     }
+    GLint previous_read = 0, previous_draw = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous_read);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previous_draw);
+    const GLboolean scissor_was = glIsEnabled(GL_SCISSOR_TEST);
     ensure_staged_snapshot_(output_w_, output_h_);
 
  // ---- 默认帧缓冲（最终输出）→ staged 快照：1:1 blit ----
@@ -2231,9 +2241,9 @@ void renderer::capture_staged_snapshot() {
     gl_api::bind_framebuffer(gl_api::draw_framebuffer, staged_fbo_);
     gl_api::blit_framebuffer(0, 0, output_w_, output_h_, 0, 0, output_w_,
                              output_h_, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    gl_api::bind_framebuffer(gl_api::read_framebuffer, 0);
-    gl_api::bind_framebuffer(gl_api::draw_framebuffer, 0);
-    glEnable(GL_SCISSOR_TEST);
+    gl_api::bind_framebuffer(gl_api::read_framebuffer, previous_read);
+    gl_api::bind_framebuffer(gl_api::draw_framebuffer, previous_draw);
+    if (scissor_was) glEnable(GL_SCISSOR_TEST);
 
     const gl_api::enum_t blit_err = gl_api::get_error();
     if (blit_err != gl_api::no_error) {
@@ -2242,8 +2252,8 @@ void renderer::capture_staged_snapshot() {
     }
 
     staged_valid_ = true;
-#endif
 }
+#endif // WAG_HAVE_SDL3
 
 // =============================================================================
 // 任意网格绘制（快照捕获与网格绘制）
@@ -2471,6 +2481,67 @@ bool renderer::lookup_image_handle(const char* name,
     out_handle = (static_cast<std::uint64_t>(s.gen) << 21) |
                  static_cast<std::uint64_t>(it->second);
     return true;
+}
+
+void renderer::queued_image_reads::include_uvs(const vertex* vertices, std::size_t count,
+                                               int width, int height) {
+    assert(count > 0);
+    float u0 = vertices[0].u, u1 = u0, v0 = vertices[0].v, v1 = v0;
+    for (std::size_t i = 1; i < count; ++i) {
+        u0 = std::min(u0, vertices[i].u);
+        u1 = std::max(u1, vertices[i].u);
+        v0 = std::min(v0, vertices[i].v);
+        v1 = std::max(v1, vertices[i].v);
+    }
+    // 内建 UV 已夹到页边界，四边各扩一个纹素覆盖线性过滤。
+    const int left = std::max(0, static_cast<int>(std::floor(u0)) - 1);
+    const int right = std::min(width, static_cast<int>(std::ceil(u1)) + 1);
+    const int top = std::max(0, static_cast<int>(std::floor(v0)) - 1);
+    const int bottom = std::min(height, static_cast<int>(std::ceil(v1)) + 1);
+    if (left == 0 && right == width && top == 0 && bottom == height) {
+        whole_page = true;
+        return;
+    }
+    const auto end = static_cast<std::size_t>(bottom) * width;
+    if (texels.size() < end) texels.resize(end);
+    for (int row = top; row < bottom; ++row) {
+        const auto begin = texels.begin() + static_cast<std::size_t>(row) * width;
+        std::fill(begin + left, begin + right, true);
+    }
+}
+
+bool renderer::queued_image_reads::overlaps(int x, int y, int w, int h, int width) const {
+    if (whole_page) return true;
+    for (int row = y; row < y + h; ++row) {
+        const auto offset = static_cast<std::size_t>(row) * width;
+        if (offset >= texels.size()) break;
+        const auto left = texels.begin() + offset + x;
+        if (std::find(left, left + w, true) != left + w) return true;
+    }
+    return false;
+}
+
+bool renderer::queued_image_overlaps_(std::uint64_t handle, int x, int y, int w, int h) {
+    if (draw_items_.empty()) return false;
+    const auto& image = images_[handle & 0x1FFFFFu]; // update_image_region 已验代
+    auto& reads = queued_image_reads_[handle];
+    const bool font_page = image.name.starts_with("__font:");
+    for (; !reads.whole_page && reads.indexed_items < draw_items_.size(); ++reads.indexed_items) {
+        const auto& item = draw_items_[reads.indexed_items];
+        if (item.tex != image.tex) continue;
+        if (!font_page || item.topology == geometry_kind::instances || item.shader_program != 0) {
+            reads.whole_page = true;
+        } else {
+            reads.include_uvs(frame_vertices_.data() + item.vertex_begin, item.vertex_count,
+                              image.width, image.height);
+        }
+    }
+    return reads.overlaps(x, y, w, h, image.width);
+}
+
+void renderer::clear_draw_items_() {
+    draw_items_.clear();
+    queued_image_reads_.clear();
 }
 
 bool renderer::image_texture_(std::uint64_t handle, gl_api::uint_t& tex,
@@ -2852,13 +2923,16 @@ std::uint64_t renderer::load_image_from_snapshot(const char* name,
 
  // ---- ⑥ 临时 FBO + 拷贝（捕获不是渲染 —— 不绑目标"画"，只 blit）----
     gl_api::uint_t temp_fbo = 0;
+    GLint previous_read = 0, previous_draw = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous_read);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previous_draw);
     gl_api::gen_framebuffers(1, &temp_fbo);
-    gl_api::bind_framebuffer(gl_api::framebuffer, temp_fbo);
-    gl_api::framebuffer_texture_2d(gl_api::framebuffer, gl_api::color_attachment0,
+    gl_api::bind_framebuffer(gl_api::draw_framebuffer, temp_fbo);
+    gl_api::framebuffer_texture_2d(gl_api::draw_framebuffer, gl_api::color_attachment0,
                                    GL_TEXTURE_2D, s.tex, 0);
-    if (gl_api::check_framebuffer_status(gl_api::framebuffer) !=
+    if (gl_api::check_framebuffer_status(gl_api::draw_framebuffer) !=
         gl_api::framebuffer_complete) {
-        gl_api::bind_framebuffer(gl_api::framebuffer, 0);
+        gl_api::bind_framebuffer(gl_api::draw_framebuffer, previous_draw);
         gl_api::delete_framebuffers(1, &temp_fbo);
  // 槽位回退走卸载路径（销毁纹理、代数 +1、归还 free-list、移出名字表）
  // —— 不手写第二份清理（两份清理迟早分歧）。
@@ -2871,15 +2945,15 @@ std::uint64_t renderer::load_image_from_snapshot(const char* name,
  // 不交换 = 照片上下颠倒。这是本节最重要的一条。
  // 【坑 2 · 原样拷贝】不做混合、不受四个绘制状态影响（捕获不是绘制）。
  // 【关 scissor】blit 受 scissor 影响（同 capture_staged_snapshot 的说明）。
+    const GLboolean scissor_was = glIsEnabled(GL_SCISSOR_TEST);
     glDisable(GL_SCISSOR_TEST);
     gl_api::bind_framebuffer(gl_api::read_framebuffer, staged_fbo_);
-    gl_api::bind_framebuffer(gl_api::draw_framebuffer, temp_fbo);
     gl_api::blit_framebuffer(x0, static_cast<int>(src_y0), x0 + px_w,
                              static_cast<int>(src_y1), 0, px_h, px_w, 0,
                              GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    gl_api::bind_framebuffer(gl_api::read_framebuffer, 0);
-    gl_api::bind_framebuffer(gl_api::draw_framebuffer, 0);
-    glEnable(GL_SCISSOR_TEST);
+    gl_api::bind_framebuffer(gl_api::read_framebuffer, previous_read);
+    gl_api::bind_framebuffer(gl_api::draw_framebuffer, previous_draw);
+    if (scissor_was) glEnable(GL_SCISSOR_TEST);
     gl_api::delete_framebuffers(1, &temp_fbo); // 纹理留着 —— 它才是图片
 
  // ---- ⑦ 登记成图片资源（name 必需）----
@@ -2912,7 +2986,7 @@ std::uint64_t renderer::load_image_from_snapshot(const char* name,
 #endif
 }
 
-#else // !WAG_HAVE_SDL3
+#if !defined(WAG_HAVE_SDL3)
 
 // 【无依赖档】空实现。理由见本段顶部的说明；形参显式忽略
 // （两档零警告的纪律，与 begin_frame 的 #else 分支同一条）。
@@ -2949,20 +3023,7 @@ void renderer::collect_triangles_(const vertex* gpu, std::size_t count,
     (void)shader_program;
 }
 
-void renderer::sort_and_emit_draws_() {}
-
-// 【无依赖档的 image_texture_】draw_vertices / draw_mesh **不在档位守卫里**，
-// 它们会调这个助手 ⇒ 必须有这一支，否则链接期缺符号。
-// 这一档没有图片族（load_image_from_file / from_snapshot 都返回 0）
-// ⇒ 任何非 0 句柄都"查不到"；调用方据此报错（本档本来不渲染，走不到）。
-bool renderer::image_texture_(std::uint64_t handle, gl_api::uint_t& tex,
-                              double& pixel_w, double& pixel_h) const {
-    (void)handle;
-    (void)tex;
-    (void)pixel_w;
-    (void)pixel_h;
-    return false;
-}
+void renderer::sort_and_emit_draws_(const band_def*) {}
 
 void renderer::flush_batch_() {}
 
@@ -3335,15 +3396,12 @@ void renderer::draw_container_quad(std::uint64_t image, std::uint32_t frame,
         quad[i].color = rgba;
     }
 
- // ---- ④ 入帧顶点池 + 绘制项（source=0：容器来源）----
-    const std::uint32_t begin =
-        static_cast<std::uint32_t>(frame_vertices_.size());
+ // 每个可见容器在遍历到它时加入同一条队列。
+    const auto begin = frame_vertices_.size();
     frame_vertices_.insert(frame_vertices_.end(), quad, quad + 4);
 
     draw_item item;
     item.stage = collect_stage_;
-    item.source = 0; // 容器（脚本绘制是 1）
-    item.topology = 0;
     item.layer = layer;
     item.z = z;
     item.tex = draw_tex;
@@ -3358,7 +3416,6 @@ void renderer::draw_container_quad(std::uint64_t image, std::uint32_t frame,
     item.fog = fog_state{}; // 容器不吃雾
  // 容器发射走内建变体：不接受 shader 状态。
     item.shader_program = 0;
-    item.sequence = ++creation_counter_;
     draw_items_.push_back(item);
     ++stat_primitives_;
 #endif

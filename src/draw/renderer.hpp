@@ -53,6 +53,7 @@ enum class render_stage : std::uint8_t;
 // 而本文件当时只含了 rect.hpp ⇒ 于是 `space::framebuffer_box` 编不过。
 #include "space/viewport.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -444,6 +445,8 @@ public:
  /// 【副作用（2026-10-15 起）：取回 GL 3.3 入口】
  /// 见 draw/gl_api.hpp。取失败 ⇒ L3 终止（不静默、不回退）。
     bool adopt_context(platform::gl_context ctx);
+    /// 关闭序列可在 SDL_Quit 前调用，释放本渲染器持有的 GL 上下文。
+    void destroy_context() noexcept;
 
  /// 是否已经拿到上下文。
     [[nodiscard]] bool has_context() const noexcept { return ctx_.is_valid(); }
@@ -543,7 +546,7 @@ public:
  /// 掉帧归因需要提交次数 / flush 次数 / 顶点数这三个数。
  /// 【实现纪律】只做整数累加；取走是拷贝 + 清零，无分配。
     struct draw_stats {
-        std::uint64_t submissions = 0;  ///< glDrawElements 次数
+        std::uint64_t submissions = 0;  ///< 场景几何的 GL draw 次数
         std::uint64_t flushes = 0;      ///< flush 次数（不含空 flush）
         std::uint64_t vertices = 0;     ///< 实际提交的缓冲顶点数
         std::uint64_t primitives = 0;   ///< 图元数（图元 = 一笔形状）
@@ -1062,6 +1065,13 @@ public:
                     double x, double y, double w, double h,
                     const source_rect* src = nullptr);
 
+    /// 整图，共用尺寸；xy[2*i..2*i+1] 是 draw_image 的逻辑锚点，调用内快照。
+    /// 原生路径支持全部 blend、Mul 顶点色、Normal 纹理 alpha、无雾。
+    /// 轴对齐视口共用一次实例绘制；需要 double 映射时收集像素四边界。
+    /// 其余内建样式逐张 draw_image；自定义 shader 沿用 draw_image 的错误。
+    void draw_instances(std::uint64_t image, std::int64_t layer, double z,
+                        float width, float height, const float* xy, std::size_t count);
+
  /// 四任意点的四边形：**源固定为整张图**（纯位置版，无关，见）。
  ///
  /// @param points 12 个数字：x1,y1,z1, x2,y2,z2, x3,y3,z3, x4,y4,z4（按周边顺序）
@@ -1100,7 +1110,7 @@ public:
  /// · 直接算 4 个顶点、直接入帧顶点池，**不走** draw_vertices 的通用形状校验
  /// （容器字段在 spawn/write 已校验；这里只兜有限值）。
  ///
- /// 【排序】仍按 layer/z/来源/混合排序，vcolor/tex_alpha 只影响 flush 点。
+ /// 同段、同 stage/layer/z 时，整次 emit 位于调用处，容器按遍历顺序入队。
  /// 【雾】容器不吃雾（：fog 固定关闭）⇒ 本项 fog 恒为默认。
     void draw_container_quad(std::uint64_t image, std::uint32_t frame,
                              std::int64_t layer, double z, double x, double y,
@@ -1245,9 +1255,7 @@ private:
  // -------------------------------------------------------------------------
  // GPU 侧资源（2026-10-15，子目标 1 建立）
  //
- // 【它们的生命周期】在 adopt_context 里创建；**没有显式销毁** ——
- // 它们随上下文一起消亡，而上下文的销毁属于关闭序列（第 5 步）。
- // "显式的资源释放"属于资源系统那一批（纹理池/程序池），到那时再收口。
+ // 在 adopt_context 里创建，生命周期随渲染上下文。
  //
  // 【句柄类型】gl_api::uint_t（= GLuint 的别名）。0 表示"未创建"。
  // -------------------------------------------------------------------------
@@ -1287,6 +1295,34 @@ private:
     gl_api::uint_t vao_ = 0;
     gl_api::uint_t vbo_ = 0;
     gl_api::uint_t ibo_ = 0;
+
+    struct instance_batch {
+        std::size_t stream_begin; // float 偏移；两种记录共用同一段缓冲
+        gl_api::int_t count;
+        bool pixel_bounds;
+        std::array<float, 4> rect; // xy 记录的左上、右下相对锚点的逻辑偏移
+        float uv_end[2];      // 和像素 UV × 纹理尺寸倒数保持相同的舍入
+        std::array<float, 9> world_to_pixel;
+    };
+    struct instance_pipeline {
+        gl_api::uint_t program = 0;
+        gl_api::int_t uv_end = -1;
+        gl_api::int_t ndc = -1;
+        gl_api::int_t mask = -1;
+    };
+    std::vector<instance_batch> instance_batches_;
+    std::vector<float> instance_stream_;
+    instance_pipeline xy_pipeline_, bounds_pipeline_;
+    gl_api::uint_t instance_vao_ = 0;
+    gl_api::uint_t unit_quad_vbo_ = 0;
+    gl_api::uint_t instance_xy_vbo_ = 0;
+    gl_api::sizeiptr_t instance_buffer_bytes_ = 0;
+    gl_api::int_t instance_u_rect_ = -1;
+    gl_api::int_t instance_u_world_ = -1;
+    void init_instance_resources_();
+    void upload_instance_positions_();
+    void emit_instance_geometry_(const instance_batch& batch, gl_api::uint_t texture,
+                                 bool mask);
 
  // -------------------------------------------------------------------------
  // 批缓冲 —— 【形态乙】
@@ -1440,7 +1476,8 @@ private:
     gl_api::int_t saved_viewport_[4] = {0, 0, 0, 0};
     gl_api::int_t saved_scissor_[4] = {0, 0, 0, 0};
     bool saved_scissor_enabled_ = false;
-    gl_api::uint_t saved_fbo_ = 0;
+    gl_api::int_t saved_read_fbo_ = 0;
+    gl_api::int_t saved_draw_fbo_ = 0;
     bool target_bound_ = false;
 
  /// 本帧的帧缓冲像素尺寸（begin_frame 写入；快照的尺寸来源）。
@@ -1763,12 +1800,9 @@ private:
  /// 全部发完 ⇒ flush 触发③）——然后清空帧绘制列表。
  ///
  /// 【排序键（从高到低）】
- /// 画布/目标（当前常量 screen）→ 阶段 → layer → z → 来源（池/脚本）
- /// → 混合状态（随混合状态批落地）→ 创建序。
- /// 【稳定排序】同一容器被画多次时两次的排序键完全相同 ⇒
- /// 必须稳定排序（先收集者先画）—— 它是"同一对象一帧多次绘制"的
- /// 唯一但必需的前提。
-    void sort_and_emit_draws_();
+ /// 同段按 stage、layer、z 升序，完全相同时按调用顺序。
+ /// 同键容器保留本次 emit 的池/槽遍历顺序，实例保留本次提交区间的位置顺序。
+    void sort_and_emit_draws_(const band_def* mask_band = nullptr);
 
  /// **flush**：把批缓冲里攒的图元一次性提交（设状态 → 上传 VBO/IBO → draw）。
  ///
@@ -1889,13 +1923,12 @@ private:
  // 位置 + 拓扑。发射时按拓扑生成索引（扇形 / 三角形顺序）。
  // 【不展开扇形】保住"8192 顶点 = 2048 个四边形"的档位算术
  // （展开会把四边形撑成 6 顶点，档位缩水到 1365）。
- // 【stage/来源】画布常量 screen、混合状态随各自批落地 ——
- // 比较器里先留位（注释标明），当前是常量。
  // -------------------------------------------------------------------------
+    enum class geometry_kind : std::uint8_t { fan, triangles, instances };
+
     struct draw_item {
         std::uint8_t stage = 0;         ///< 渲染阶段（0=scene 1=ext；值域 = wag::render_stage）
-        std::uint8_t source = 0;        ///< 来源（0=池/容器 1=脚本；当前全是脚本）
-        std::uint8_t topology = 0;      ///< 0=扇形（draw_vertices）1=三角形列表（draw_mesh）
+        geometry_kind topology = geometry_kind::fan;
         std::int64_t layer = 0;         ///< 绘制顺序层
         double z = 0.0;                 ///< 层内顺序键（精确相等才可合并/同键）
  /// 本次绘制用的纹理（0 = 未定，发射时按白纹理）。
@@ -1904,13 +1937,12 @@ private:
         gl_api::uint_t tex = 0;
  /// 纹理尺寸的倒数（`1/w`, `1/h`）—— 发射时作为 `u_tex_inv_size` 上传。
         gl_api::float_t inv_size[2] = {1.0f, 1.0f};
-        std::uint32_t vertex_begin = 0; ///< 帧顶点池中的起点
+        std::size_t vertex_begin = 0;   ///< 顶点池起点；实例项存 instance_batches_ 下标
         std::uint32_t vertex_count = 0; ///< 原始顶点数（fan 未展开）
         std::uint32_t index_count = 0;  ///< 发射时的索引数
-        std::uint64_t sequence = 0;     ///< 创建序（全局单调；稳定排序的锚）
  /// 本次绘制**生效的**混合状态（2026-10-18）。
  /// 【为什么在 item 上】它是**批状态**的一员：变了就必须 flush（触发②），
- /// 而且它是排序键里的一维（见 sort_and_emit_draws_ 的键序）。
+ /// 不同 blend 的相邻项切批，保持同键项的收集顺序。
  /// 【它从哪来】`draw_state_override` 已显式设置 ⇒ 用那个；
  /// 否则用该维默认（当前默认 = `Normal`；容器落地后默认变成容器字段）。
  /// ⇒ 这个"入批时计算生效值"就是 那条统一规则的第一处实现。
@@ -1939,7 +1971,17 @@ private:
     };
     std::vector<vertex> frame_vertices_;   ///< 帧顶点池（每帧清空，容量跨帧复用）
     std::vector<draw_item> draw_items_;    ///< 帧绘制列表（每帧清空）
-    std::uint64_t creation_counter_ = 0;   ///< 全局单调创建序（跨帧不复位）
+    struct queued_image_reads {
+        std::size_t indexed_items = 0;
+        bool whole_page = false;
+        std::vector<bool> texels; // 仅字体页局部采样分配，按行增长，每个纹素一位。
+        void include_uvs(const vertex* vertices, std::size_t count, int width, int height);
+        bool overlaps(int x, int y, int w, int h, int width) const;
+    };
+    // 只为本段实际发生写入的图片建索引。键是稳定的图片句柄。
+    std::unordered_map<std::uint64_t, queued_image_reads> queued_image_reads_;
+    bool queued_image_overlaps_(std::uint64_t handle, int x, int y, int w, int h);
+    void clear_draw_items_();
     std::uint8_t collect_stage_ = 0;       ///< 当前收集阶段（set_collect_stage 写入）
 };
 

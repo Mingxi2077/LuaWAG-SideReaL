@@ -55,6 +55,7 @@ extern "C" {
 #include <lua.h>
 #include <lauxlib.h>
 #include <lualib.h>
+#include <luajit.h>
 }
 #endif
 
@@ -271,6 +272,22 @@ void raise_to_script(std::string_view message) {
 
 } // namespace
 
+#if defined(WAG_HAVE_LUAJIT)
+int call_on_lua_thread(lua_State* caller, int (*primitive)(lua_State*)) {
+    if (caller == g_lua_for_raise) return primitive(caller);
+    const int nargs = lua_gettop(caller);
+    lua_pushcfunction(caller, primitive);
+    lua_insert(caller, 1);
+    // lua_error leaves via the protected call. Restore the target before
+    // propagating that error to the coroutine's own pcall.
+    auto* previous = g_lua_for_raise;
+    g_lua_for_raise = caller;
+    const int status = lua_pcall(caller, nargs, LUA_MULTRET, 0);
+    g_lua_for_raise = previous;
+    return status == 0 ? lua_gettop(caller) : lua_error(caller);
+}
+#endif
+
 bool state::create() {    if (L_ != nullptr) {
         log::warn("script", "脚本状态已经建立，重复的 create() 被忽略");
         return false;
@@ -312,7 +329,9 @@ bool state::create() {    if (L_ != nullptr) {
  // 不装它们，ffi 就只能在 require("ffi") 时尝试注册 —— 而那正是运行期
  // 五路封堵要挡的地方。
 
-    log::record("script", "LuaJIT 状态已建立，标准库装配完成");
+    // Keep the reference player in interpreter mode for scalar/batch comparisons.
+    luaJIT_setmode(L_, 0, LUAJIT_MODE_ENGINE | LUAJIT_MODE_OFF);
+    log::record("script", "LuaJIT 状态已建立，执行模式为解释执行");
     return true;
 #else
     log::record("script", "未接 LuaJIT，脚本状态未建立");

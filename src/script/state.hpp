@@ -288,6 +288,9 @@ bool verify_hooks_are_functions(state& st);
 /// 建立。
 void register_primitives(state& st, engine& eng);
 
+/// Run a native primitive with boundary errors directed to the calling coroutine.
+int call_on_lua_thread(lua_State* caller, int (*primitive)(lua_State*));
+
 // -----------------------------------------------------------------------------
 // 引导脚本的定位与读入
 //

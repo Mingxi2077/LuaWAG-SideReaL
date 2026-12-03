@@ -21,6 +21,7 @@
 
 #if defined(WAG_HAVE_SDL3)
 #include <SDL3/SDL_opengl.h>
+#include <SDL3/SDL_video.h>
 #endif
 
 #include <algorithm>
@@ -49,6 +50,7 @@ bool renderer::is_reserved_image_handle(std::uint64_t handle) const noexcept {
     return is_reserved_image_name(s.name.c_str());
 }
 
+#if defined(WAG_HAVE_SDL3)
 std::uint64_t renderer::create_image_from_rgba(const char* name, int w, int h,
                                                const unsigned char* rgba) {
     if (name == nullptr || *name == '\0' || w <= 0 || h <= 0 || rgba == nullptr) {
@@ -144,29 +146,105 @@ std::uint64_t renderer::create_image_from_rgba(const char* name, int w, int h,
            static_cast<std::uint64_t>(slot);
 }
 
+namespace {
+
+// GL 3.3 的纹理间复制只需要临时读 FBO，当前场景的绘制目标和绘序保持原样。
+gl_api::uint_t copy_image_texture(gl_api::uint_t source, int width, int height) {
+    gl_api::uint_t fbo = 0;
+    gl_api::gen_framebuffers(1, &fbo);
+    if (fbo == 0) return 0;
+
+    GLint previous_read = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous_read);
+    gl_api::bind_framebuffer(gl_api::read_framebuffer, fbo);
+    gl_api::framebuffer_texture_2d(gl_api::read_framebuffer, gl_api::color_attachment0,
+                                   GL_TEXTURE_2D, source, 0);
+    gl_api::uint_t copy = 0;
+    if (gl_api::check_framebuffer_status(gl_api::read_framebuffer) == gl_api::framebuffer_complete) {
+        gl_api::gen_textures(1, &copy);
+    }
+    if (copy != 0) {
+        constexpr GLenum parameters[] = {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER,
+                                         GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T};
+        GLint values[4]{};
+        gl_api::bind_texture(GL_TEXTURE_2D, source);
+        for (std::size_t i = 0; i < 4; ++i) {
+            glGetTexParameteriv(GL_TEXTURE_2D, parameters[i], &values[i]);
+        }
+        gl_api::bind_texture(GL_TEXTURE_2D, copy);
+        for (std::size_t i = 0; i < 4; ++i) {
+            gl_api::tex_parameter_i(GL_TEXTURE_2D, parameters[i], values[i]);
+        }
+        glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 0, 0, width, height, 0);
+    }
+    gl_api::bind_framebuffer(gl_api::read_framebuffer, previous_read);
+    gl_api::delete_framebuffers(1, &fbo);
+    return copy;
+}
+
+} // namespace
+
 bool renderer::update_image_region(std::uint64_t handle, int x, int y, int w,
                                    int h, const unsigned char* rgba) {
     gl_api::uint_t tex = 0;
     double tw = 0.0;
     double th = 0.0;
+    if (!has_context() || !gl_api::loaded() || SDL_GL_GetCurrentContext() != ctx_.handle) {
+        return false;
+    }
     if (rgba == nullptr || w <= 0 || h <= 0) {
         return false;
     }
     if (!image_texture_(handle, tex, tw, th)) {
         return false;
     }
-    if (x < 0 || y < 0 || static_cast<double>(x + w) > tw ||
-        static_cast<double>(y + h) > th) {
+    if (x < 0 || y < 0 || x > tw - w || y > th - h) {
         return false;
     }
     while (gl_api::get_error() != gl_api::no_error) {
     }
-    gl_api::bind_texture(GL_TEXTURE_2D, tex);
+    const bool copy_needed = queued_image_overlaps_(handle, x, y, w, h);
+    gl_api::uint_t target = tex;
+    if (copy_needed) {
+        // 先取得退役队列的位置，避免分配失败时已经创建或发布了新纹理。
+        pending_destroy_tex_.push_back(tex);
+        target = copy_image_texture(tex, static_cast<int>(tw), static_cast<int>(th));
+        if (target == 0) {
+            pending_destroy_tex_.pop_back();
+            return false;
+        }
+    }
+    gl_api::bind_texture(GL_TEXTURE_2D, target);
     gl_api::tex_sub_image_2d(GL_TEXTURE_2D, 0, x, y, w, h, GL_RGBA,
                              GL_UNSIGNED_BYTE, rgba);
     gl_api::bind_texture(GL_TEXTURE_2D, 0);
-    return gl_api::get_error() == gl_api::no_error;
+    if (gl_api::get_error() != gl_api::no_error) {
+        if (copy_needed) {
+            gl_api::delete_textures(1, &target);
+            pending_destroy_tex_.pop_back();
+        }
+        return false;
+    }
+    if (copy_needed) {
+        const auto slot = static_cast<std::uint32_t>(handle & 0x1FFFFFu);
+        images_[slot].tex = target;
+        // 之前收集的每一项都引用旧版本；新版本只从队尾继续检查。
+        auto& reads = queued_image_reads_.at(handle);
+        reads.indexed_items = draw_items_.size();
+        reads.whole_page = false;
+        reads.texels.clear();
+    }
+    return true;
 }
+
+#else
+std::uint64_t renderer::create_image_from_rgba(const char*, int, int, const unsigned char*) {
+    return 0;
+}
+bool renderer::update_image_region(std::uint64_t, int, int, int, int, const unsigned char*) {
+    return false;
+}
+#endif
 
 void renderer::destroy_image_internal(const char* name) noexcept {
     if (name == nullptr) {

@@ -1,3 +1,45 @@
+# LuaWAG-SideReaL
+
+SideReaL 从 LuaWAG v0.2.0 分支开发。首项功能是二维实例批，开发顺序与兼容边界见[引擎主线](引擎主线.md)。下方保留上游介绍与构建说明。
+
+在 `GameInit` 中创建可跨帧复用的批。下面的例子使用引擎白纹理绘制两个 4×4 方块。
+
+```lua
+local sprites
+local xy = {20, 40, 60, 40}
+
+function GameInit()
+    sprites = wag.draw.new_instance_batch(0, 2, 4, 4)
+end
+
+function MainFrameFunc()
+    xy[1] = (xy[1] + 1) % 100
+    sprites:set_positions(1, xy)
+end
+
+function MainRenderFunc()
+    sprites:draw(0, 0)
+end
+```
+
+`set_positions(first, xy)` 从第 `first` 个实例起更新连续的坐标对，序号从 1 起。输入是稠密数值数组，范围或元素无效时整次更新失败。各实例初始坐标为 (0, 0)。`draw(layer, z[, first, count])` 在渲染钩子内提交整批或一个连续范围，使用图片的当前锚点；已提交的范围保留本次位置。尺寸和图片由批共享。此入口的原生提交可在 Lua 解释模式下使用。
+
+复用工作数组时可以调用 `set_positions(first, xy, count)`。它只读取并校验前 `2 * count` 个坐标分量，其余键保持可供脚本使用。两种调用均在本次更新完全有效后才改动批内数据。
+
+### Windows 发行构建与实例批回归
+
+在已有 CMake、Ninja、C++20 编译器、SDL3 和 LuaJIT 的 UCRT64 环境中执行。SDL3 和 LuaJIT 安装在非默认位置时，通过 `CMAKE_PREFIX_PATH` 指定 UCRT64 前缀。
+
+```powershell
+cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DWAG_NO_EXTERNAL_DEPS=OFF
+cmake --build build/release --target LuaWAG wag_deploy_runtime --parallel
+python -B tests/run_instance_batch.py
+```
+
+玩家位于 `build/release/bin/LuaWAG-Luminosa-ver0.2.0/LuaWAG.exe`。该目录名沿用上游布局，Windows 产品名称和启动日志标识 LuaWAG-SideReaL。回归会编译自己的测试探针，运行独立玩家并读取像素和 GL 图元数。
+
+四引擎复赛工作区另有冻结的 Godot 玩家、计时库与 GL 跟踪工具。在这份工作区内，`python -B bench/instance_batch/compare.py check` 可先离线核对夹具。正式 32K 比较先执行 `python -B bench/instance_batch/formal_32k.py prepare`，再以输出目录作为 `run` 的参数。52 个计时进程共享桌面，运行期间保持测试窗口可见；逐轮证据与最终裁决写入该目录。
+
 # English
 
 [简体中文](#简体中文)

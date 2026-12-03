@@ -1335,6 +1335,7 @@ void shutdown_sequence(engine& eng) {
  // 而我们的流必须先被显式销毁：先停线程再释放资源。
     eng.audio().shutdown();
 
+    eng.renderer().destroy_context();
     SDL_Quit();
     log::record("engine", "关闭序列：SDL 已关闭");
 #endif

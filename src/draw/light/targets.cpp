@@ -22,9 +22,9 @@
 
 namespace wag::draw {
 
+#if defined(WAG_HAVE_SDL3)
 namespace {
 constexpr gl_api::enum_t kRgba16f = 0x881A;            // GL_RGBA16F
-constexpr gl_api::enum_t kFramebufferBinding = 0x8CA6; // GL_FRAMEBUFFER_BINDING
 } // namespace
 
 void renderer::destroy_render_target_(render_target& t) {
@@ -70,15 +70,16 @@ void renderer::ensure_render_target_(render_target& t, int w, int h, bool hdr) {
     if (t.fbo == 0) {
         fail_internal("渲染目标：glGenFramebuffers 返回 0");
     }
-    gl_api::bind_framebuffer(gl_api::framebuffer, t.fbo);
-    gl_api::framebuffer_texture_2d(gl_api::framebuffer, gl_api::color_attachment0,
+    GLint previous_draw_fbo = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previous_draw_fbo);
+    gl_api::bind_framebuffer(gl_api::draw_framebuffer, t.fbo);
+    gl_api::framebuffer_texture_2d(gl_api::draw_framebuffer, gl_api::color_attachment0,
                                    GL_TEXTURE_2D, t.tex, 0);
-    if (gl_api::check_framebuffer_status(gl_api::framebuffer) !=
-        gl_api::framebuffer_complete) {
-        gl_api::bind_framebuffer(gl_api::framebuffer, 0);
+    const auto status = gl_api::check_framebuffer_status(gl_api::draw_framebuffer);
+    gl_api::bind_framebuffer(gl_api::draw_framebuffer, previous_draw_fbo);
+    if (status != gl_api::framebuffer_complete) {
         fail_internal("渲染目标 FBO 不完整（尺寸或格式不被支持）");
     }
-    gl_api::bind_framebuffer(gl_api::framebuffer, 0);
 
     if (gl_api::get_error() != gl_api::no_error) {
         fail_internal("渲染目标的纹理/FBO 创建失败");
@@ -95,9 +96,8 @@ void renderer::bind_render_target_(render_target& t) {
     glGetIntegerv(GL_VIEWPORT, reinterpret_cast<GLint*>(saved_viewport_));
     glGetIntegerv(GL_SCISSOR_BOX, reinterpret_cast<GLint*>(saved_scissor_));
     saved_scissor_enabled_ = glIsEnabled(GL_SCISSOR_TEST) == GL_TRUE;
-    GLint fbo_now = 0;
-    glGetIntegerv(static_cast<GLenum>(kFramebufferBinding), &fbo_now);
-    saved_fbo_ = static_cast<gl_api::uint_t>(fbo_now);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &saved_read_fbo_);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &saved_draw_fbo_);
 
     gl_api::bind_framebuffer(gl_api::framebuffer, t.fbo);
     glDisable(GL_SCISSOR_TEST);
@@ -109,13 +109,13 @@ void renderer::unbind_render_target_() {
     if (!target_bound_) {
         return;
     }
-    gl_api::bind_framebuffer(gl_api::framebuffer, saved_fbo_);
+    gl_api::bind_framebuffer(gl_api::read_framebuffer, saved_read_fbo_);
+    gl_api::bind_framebuffer(gl_api::draw_framebuffer, saved_draw_fbo_);
     glViewport(saved_viewport_[0], saved_viewport_[1], saved_viewport_[2],
                saved_viewport_[3]);
+    glScissor(saved_scissor_[0], saved_scissor_[1], saved_scissor_[2], saved_scissor_[3]);
     if (saved_scissor_enabled_) {
         glEnable(GL_SCISSOR_TEST);
-        glScissor(saved_scissor_[0], saved_scissor_[1], saved_scissor_[2],
-                  saved_scissor_[3]);
     } else {
         glDisable(GL_SCISSOR_TEST);
     }
@@ -160,5 +160,7 @@ void renderer::debug_rt_selftest_() {
                                         : "FAIL：见上"));
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 }
+
+#endif
 
 } // namespace wag::draw
