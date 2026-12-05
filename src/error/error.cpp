@@ -232,9 +232,9 @@ void write_record(log::severity sev, error_class cls, std::string_view where,
     r.got = got;
     r.want = want;
     r.sentence = sentence;
-    r.file = file;
-    r.line = line;
-    r.external = external;
+    r.file = !file.empty() ? file : trace.file;
+    r.line = line > 0 ? line : trace.line;
+    r.external = external || trace.external;
     r.code = trace.code;
     r.hook = trace.hook;
     r.phase = trace.phase;
@@ -318,6 +318,9 @@ void flush_pending_raise() noexcept {
 }
 
 void fail_boundary(const error_value& e) {
+    // 先抓现场：L3 在 lua_error 之后栈就回退了。
+    capture_trace();
+
     // 【锚点与输出】错误文本由 subject/detail 拼出——与 fail_api_misuse 共用同一份
     //   拼装（见本文件上面那段的说明）。
     std::string text = log::format(subject_of(e), detail_of(e));
@@ -352,6 +355,9 @@ void fail_boundary(const error_value& e) {
 }
 
 void fail_host(const error_value& e) {
+    // L4 不经过 pcall，必须在 abort 前抓现场。
+    capture_trace();
+
     // 【与 fail_boundary 的差别只有一处】这里**不看** g_hand_back_depth。
     //   调用方已经知道"这次不该活下去"（脚本显式声明致命，或宿主路径）。
     //   文本拼装故意与 fail_boundary 完全一致 —— 同一件事不该有两种说法。
@@ -404,12 +410,16 @@ void fail_script(std::string_view what) {
     // 【它不终止】因为这是"调用方写错了"，而引擎可以当作"这一次调用没有发生"
     //   继续跑下去。
     // 【E11 乙：入口内部合成最小 error_value】句子即诊断
+    if (current_trace().stack_json.empty()) {
+        capture_trace();
+    }
     error_value e;
     e.cls = error_class::script_error;
     e.sentence = what;
     write_record_of(log::severity::warn, e);
 
     log::warn("error", log::format("脚本错误", what));
+    clear_trace();
 }
 
 void fail_api_misuse(const error_value& e) {
@@ -421,8 +431,10 @@ void fail_api_misuse(const error_value& e) {
     //
     // 【级别从哪来】由 e.cls 查表得出（class_severity）。本函数**不判断级别**
     //   —— 那是决策表的事。见 error.hpp 那段"级别是类别的函数"。
+    capture_trace();
     write_record_of(log::severity::warn, e);
     log::warn("error", log::format(subject_of(e), detail_of(e)));
+    clear_trace();
 }
 
 void fail_shutdown(std::string_view what) {

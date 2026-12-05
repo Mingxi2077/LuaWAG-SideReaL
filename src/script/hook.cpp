@@ -26,6 +26,9 @@
 #include "log/log.hpp"
 #include "time/frame.hpp"
 #include "script/state.hpp"
+#include "script/trace.hpp"
+
+#include <cstring>
 
 // 同 state.cpp：写 luajit-2.1/ 版本目录以钉死身份（系统里还有一份 Lua 5.5 的 lua.h）。
 #if defined(WAG_HAVE_LUAJIT)
@@ -272,6 +275,20 @@ frame_info make_frame_info(const time::frame_state& fs) noexcept {
 // 调用点
 // =============================================================================
 
+namespace {
+
+const char* hook_phase_name(const char* name) noexcept {
+    if (std::strcmp(name, "on_game_init") == 0) return "game_init";
+    if (std::strcmp(name, "on_game_exit") == 0) return "shutdown";
+    if (std::strcmp(name, "on_frame_ext") == 0) return "ext";
+    if (std::strcmp(name, "on_pause") == 0) return "pause";
+    if (std::strcmp(name, "on_resume") == 0) return "pause";
+    if (std::strcmp(name, "on_reload") == 0) return "reload";
+    return "frame";
+}
+
+} // namespace
+
 void call_hook(state& st, hook h, const time::frame_state& fs) {
 #if !defined(WAG_HAVE_LUAJIT)
  // 【无依赖档】fs 与下面的 name 只在接 LuaJIT 的那一支里被消费
@@ -293,7 +310,12 @@ void call_hook(state& st, hook h, const time::frame_state& fs) {
 
     lua_getglobal(L, "wag");
     lua_getfield(L, -1, "hook");
-    lua_getfield(L, -1, name);
+
+    // errfunc 必须在被调函数下面；它负责在栈回退前抓现场。
+    lua_pushcfunction(L, &traceback_handler);
+    const int trace_index = lua_gettop(L);
+
+    lua_getfield(L, -2, name);
 
     if (!lua_isfunction(L, -1)) {
  // 白名单与表不一致 ⇒ 引擎内部完整性错误。信息里必须带上是哪个槽。
@@ -319,7 +341,8 @@ void call_hook(state& st, hook h, const time::frame_state& fs) {
  // 【E8 记账】钩子是"引擎→脚本"最主要的落点：从这里进去之后，
  // 边界错误才抛得回脚本（`fail_boundary` 靠 error 的深度计数判断）。
     wag::hand_back_scope hand_back;
-    if (lua_pcall(L, 1, 0, 0) != 0) {
+    begin_trace("script.runtime_error", name, hook_phase_name(name));
+    if (lua_pcall(L, 1, 0, trace_index) != 0) {
  // 脚本错误 ⇒ L2：记日志 + 通知，然后继续推进帧结构。
  // "带错继续"指的是继续帧结构，不是继续那个出错的调用。
  //
@@ -337,20 +360,10 @@ void call_hook(state& st, hook h, const time::frame_state& fs) {
         wag::fail_script(log::format(name, why_clean));
         lua_pop(L, 1); // 弹掉错误对象
     }
+    end_trace();
 
- // 弹掉 wag 与 wag.hook 这两个表。
- //
- // 【为什么是 2 而不是 3 —— 这一处修的是"栈漂移"】
- // 压进去的是 4 个：wag(+1)、wag.hook(+1)、槽(+1)、实参表(+1)。
- // 而 lua_pcall(1, 0) 会**弹出函数与那 1 个实参**（净 -2）
- // ⇒ 之后栈上剩下的只有 wag 与 wag.hook 两个。
- //
- // 先前这里写 `lua_pop(L, 3)`，多弹一格。而 LuaJIT **不会把它截断到栈底**，
- // 而是把栈基抬高 ⇒ 每次调用让 gettop 少 1 ⇒ 每帧 6 个钩子 ⇒ **每帧 -6**。
- // 独立对照实验（的 [F] 节）里：
- // pop(2) × 100 次 ⇒ gettop 仍为 0
- // pop(3) × 100 次 ⇒ gettop = -100（每次 -1）
-    lua_pop(L, 2);
+ // 弹掉 wag、wag.hook、errfunc 三个值。
+    lua_pop(L, 3);
 #else
  // 【无依赖档】name 在这里补一次显式忽略（理由见函数开头那条注释）。
     (void)name;

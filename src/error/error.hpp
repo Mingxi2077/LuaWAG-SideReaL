@@ -163,6 +163,9 @@ struct error_trace {
     std::string code;         ///< 稳定错误代码，如 script.runtime_error
     std::string hook;         ///< 具体钩子名，如 on_frame_main
     std::string phase;        ///< load / game_init / frame / collision / ...
+    std::string file;         ///< 第一帧相对安装根文件；空 = 未知
+    int line = 0;             ///< 第一帧行号；<= 0 = 未知
+    bool external = false;    ///< 第一帧是否在安装根外
     std::string source_line;  ///< 出错行原文
     std::string stack_json;   ///< 预序列化的 JSON 帧数组；空 = 无栈
     bool stack_truncated = false;

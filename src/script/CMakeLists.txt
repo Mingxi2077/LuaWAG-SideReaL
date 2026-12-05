@@ -27,6 +27,8 @@ add_library(wag_script STATIC
     hook.hpp
     collide_hook.cpp
     collide_hook.hpp
+    trace.cpp
+    trace.hpp
     reload_preflight.cpp
     reload_preflight.hpp
     primitives.cpp)

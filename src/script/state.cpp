@@ -38,6 +38,7 @@
 #include "log/log.hpp"
 #include "script/hook.hpp"
 #include "script/reload_preflight.hpp"
+#include "script/trace.hpp"
 #include "platform/paths.hpp"
 #include "platform/utf8_path.hpp"
 
@@ -307,6 +308,7 @@ bool state::create() {    if (L_ != nullptr) {
  // 【为什么不常驻】它只是一个函数指针；"有没有落点"由 error 的深度计数判断。
     g_lua_for_raise = L_;
     wag::set_boundary_raiser(&raise_to_script);
+    wag::script::install_trace(L_);
 
  // 逐个装入已定的库。不用 luaL_openlibs —— 它会把**完整的 debug** 也装进来，
  // 而 debug 的折中版由 seal_environment 建立。
@@ -375,6 +377,7 @@ void state::destroy() {
  // 【顺序不可反】`g_lua_for_raise` 指向 L_；若在 lua_close 之后再拆，
  // 中间那段窗口里的边界错误会往一个已释放的 state 上抛。
     wag::set_boundary_raiser(nullptr);
+    wag::script::detach_trace();
     g_lua_for_raise = nullptr;
 
  //：分派器是唯一允许持有的 Lua 引用；关闭前必须 unref。
