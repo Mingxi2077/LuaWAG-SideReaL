@@ -1,0 +1,7 @@
+opponent,metric,side_ms,opponent_ms,noise_p90,adjusted_wins,cross_pairs,side_noise_pairs,opponent_noise_pairs,verdict
+Godot,p50_ms,0.427325025,0.8535,1.361297198538368,6,6,10,10,descriptive only
+Godot,p95_ms,0.76629995,1.5055,1.4822055137844612,6,6,10,10,descriptive only
+Godot,p99_ms,1.20444995,2.273,1.459344853175024,4,6,10,10,descriptive only
+Unity,p50_ms,0.330375,0.885325,1.3778759137778587,6,6,10,10,descriptive only
+Unity,p95_ms,0.62285005,1.32095,1.3919288645690835,6,6,10,10,descriptive only
+Unity,p99_ms,0.9851499,1.6192,1.4773381386229962,4,6,10,10,descriptive only

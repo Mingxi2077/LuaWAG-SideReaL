@@ -872,7 +872,7 @@ bool engine::commit_reload_scripts() {
 
     const script::reload_source* bootstrap = nullptr;
     for (const auto& s : last_preflight_->sources) {
-        if (s.path == "WagLib/init.lua") {
+        if (s.path == last_preflight_->bootstrap_path) {
             bootstrap = &s;
             break;
         }
@@ -916,6 +916,8 @@ bool engine::commit_reload_scripts() {
 
  // 关旧状态。destroy() 负责 unref 分派器并把 Lua 引用一起释放。
     script().destroy();
+    // Pending collision callbacks belonged to the VM that just closed.
+    collision_requests().clear();
 
     if (!initialize_script_runtime(*this)) {
         reload_status_->set_phase(reload::phase::runtime_failed,
@@ -927,8 +929,11 @@ bool engine::commit_reload_scripts() {
         return false;
     }
 
+    // GameInit may change the inherited user pause before the first new frame.
+    pause_sources_ = saved_user_pause;
+
  // 新状态需要与首次启动相同的安装根与 package.path。
-    script::install_cached_modules(script(), last_preflight_->sources);
+    script::install_cached_modules(script(), *last_preflight_, reload_install_root_ + "/Luminosa");
     script::publish_install_root(script(),
                                  reload_install_root_);
     script::prepend_package_path(
@@ -936,7 +941,7 @@ bool engine::commit_reload_scripts() {
 
     if (!script::run_script_source(
             script(), bootstrap->source,
-            "@Luminosa/WagLib/init.lua")) {
+            "@Luminosa/WagLib/init.lua", *last_preflight_)) {
         reload_status_->set_phase(reload::phase::runtime_failed,
                                   "新状态引导脚本执行失败，请重启引擎", false);
         static_cast<void>(reload_status_->write());
@@ -947,7 +952,6 @@ bool engine::commit_reload_scripts() {
     }
 
  // 恢复玩家暂停源；新状态在 on_game_init 里显式设置的值优先。
-    pause_sources_ = saved_user_pause;
     state_ = (pause_sources_ != 0) ? engine_state::paused
                                    : engine_state::normal;
 

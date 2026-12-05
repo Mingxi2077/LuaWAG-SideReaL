@@ -26,6 +26,18 @@ end
 
 复用工作数组时可以调用 `set_positions(first, xy, count)`。它只读取并校验前 `2 * count` 个坐标分量，其余键保持可供脚本使用。两种调用均在本次更新完全有效后才改动批内数据。
 
+已有二进制坐标的生产者可以调用 `batch:set_positions_f32(first, bytes, count)`。`bytes` 是 Lua 字符串，前 `8 * count` 字节按小端 IEEE 754 单精度浮点数排列为 x₁、y₁、x₂、y₂……。`first` 从 1 起，`count` 必填。方法接受负坐标和小数坐标，检查整个前缀的长度、范围和有限性后才写入；尾部字节不参与本次更新。批保存自己的坐标副本，已经提交的绘制仍使用提交时的位置。
+
+同机具备原 2D 对照资产时，可用 `python -B bench/instance_batch/compare.py run --suite packed --lua-jit` 比较 4K、32K 精灵的 Lua 表和二进制提交。每帧都会重算并提交所有实例的位置，打包时间计入整帧。正式 32K Godot 交错测试可用 `python -B bench/instance_batch/formal_32k.py prepare --side-route batch-f32 --lua-jit`，再用同一脚本的 `run <生成目录>`；准备阶段可用 `--godot` 选择与其 PCK 配套的纹理版导出。[坐标生产代码](bench/instance_batch/packed_positions.lua)
+
+### 一次更新多个容器的位置
+
+`wag.container.write_positions(handles, xy, count)` 按顺序把 `xy` 的前 `2 * count` 个坐标写到前 `count` 个存活句柄。句柄可以来自不同池，表的尾部可复用。例如 `wag.container.write_positions({a, b}, {10, 20, 30, 40}, 2)` 会把 a 移到 (10, 20)，b 移到 (30, 40)。同一句柄出现多次时采用最后一次的位置。非法句柄或坐标会报告输入行和字段，整次写入失败。在逻辑钩子内提交后，本步的碰撞和绘制都能看到新位置。
+
+### 导入 WAV 音频
+
+`wag.audio.import_wav(name, path)` 接受解码为 16 位有符号整数的 48 kHz 单声道或 44.1 kHz 双声道 WAV。单声道素材在导入时转为混音器的 44.1 kHz 双声道 PCM。返回的句柄可以直接交给 `wag.audio.play`，时长仍以秒计，循环区间按混音器采样帧计。同名素材导入失败后，原句柄仍可播放。既有 `wag.audio.load` 保留原格式要求。
+
 ### Windows 发行构建与实例批回归
 
 在已有 CMake、Ninja、C++20 编译器、SDL3 和 LuaJIT 的 UCRT64 环境中执行。SDL3 和 LuaJIT 安装在非默认位置时，通过 `CMAKE_PREFIX_PATH` 指定 UCRT64 前缀。
@@ -34,11 +46,25 @@ end
 cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DWAG_NO_EXTERNAL_DEPS=OFF
 cmake --build build/release --target LuaWAG wag_deploy_runtime --parallel
 python -B tests/run_instance_batch.py
+python -B tests/run_author_contracts.py
 ```
 
 玩家位于 `build/release/bin/LuaWAG-Luminosa-ver0.2.0/LuaWAG.exe`。该目录名沿用上游布局，Windows 产品名称和启动日志标识 LuaWAG-SideReaL。回归会编译自己的测试探针，运行独立玩家并读取像素和 GL 图元数。
 
+玩家默认解释执行。启动时加 `--lua-jit` 可让 LuaJIT 编译热点脚本循环，脚本重载后沿用本次启动的执行模式。原生批写和 GL 提交共用同一实现。启动日志会记录实际执行模式。用 `python -B tests/run_instance_batch.py --lua-jit` 可在 JIT 模式运行同一套回归。
+
 四引擎复赛工作区另有冻结的 Godot 玩家、计时库与 GL 跟踪工具。在这份工作区内，`python -B bench/instance_batch/compare.py check` 可先离线核对夹具。正式 32K 比较先执行 `python -B bench/instance_batch/formal_32k.py prepare`，再以输出目录作为 `run` 的参数。52 个计时进程共享桌面，运行期间保持测试窗口可见；逐轮证据与最终裁决写入该目录。
+
+### Linux 实例批回归
+
+在装有 SDL3、LuaJIT 和 OpenGL 开发包的 Linux 环境中，可以用 Xvfb 和软件 OpenGL 验证同一套 29 项绘制契约。
+
+```bash
+cmake -S . -B build/linux-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DWAG_NO_EXTERNAL_DEPS=OFF
+cmake --build build/linux-release --target LuaWAG wag_deploy_runtime --parallel
+SDL_AUDIO_DRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python3 -B tests/run_instance_batch.py --build-dir build/linux-release
+SDL_AUDIO_DRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python3 -B tests/run_instance_batch.py --build-dir build/linux-release --lua-jit
+```
 
 # English
 

@@ -3,7 +3,7 @@ local draw, image, space = wag.draw, wag.image, wag.space
 local project = require("WagLib.resolve").luminosa_dir() .. "/Project/"
 local control_only = os.getenv("WAG_INSTANCE_CONTROL") == "1"
 local tex, scenes = {}, {}
-local begin_query, end_query, crop_rgb, background_primitives
+local begin_query, end_query, crop_rgb, blend_enabled
 local stopped, pending, frame, next_scene = false, nil, 0, 1
 local frozen, phase_batch
 local issues = {}
@@ -40,6 +40,10 @@ end
 
 function GameInit()
     guarded("setup", function()
+        assert(rawget(_G, "jit") == nil and rawget(_G, "ffi") == nil)
+        for _, name in ipairs({"jit", "jit.opt", "jit.util", "jit.profile", "ffi"}) do
+            assert(not pcall(require, name), "unexpected runtime module: " .. name)
+        end
         space.set_window_size(width, height)
         space.set_render_size(width, height)
         space.set_viewport{render={l=-320, b=-180, w=width, h=height}, strategy="stretch"}
@@ -50,8 +54,9 @@ function GameInit()
             tex[name] = load(name)
         end
         image.anchor(tex.corners, 0.25, 0.75)
-        local open_probe = assert(package.loadlib(project .. "instance_batch_probe.dll", "luaopen_instance_batch_probe"))
-        begin_query, end_query, crop_rgb = open_probe()
+        local suffix = package.config:sub(1, 1) == "\\" and ".dll" or ".so"
+        local open_probe = assert(package.loadlib(project .. "instance_batch_probe" .. suffix, "luaopen_instance_batch_probe"))
+        begin_query, end_query, crop_rgb, blend_enabled = open_probe()
     end)
 end
 
@@ -219,6 +224,34 @@ end, {{-155,55,white}, {-95,55,black}, {-35,55,black}, {25,55,white},
       {-91,15,white}, {-27,-25,white}, {-27,15,black}, {185,-25,black},
       {185,75,black}, {245,75,black}})
 
+scene("packed-positions", 4, function()
+    local b = batch(tex.white, 3, 12, 10)
+    b:set_positions(1, {-120,32, -24,32, 96,32})
+    local function word(bits)
+        return string.char(bits%256, math.floor(bits/256)%256,
+                           math.floor(bits/65536)%256, math.floor(bits/16777216))
+    end
+    local y = word(0x42000000) -- 32
+    local left = word(0xC2810000)..y -- -64.5
+    local middle = word(0x41800000)..y -- 16
+    local right = word(0x42800000)..y -- 64
+    b:set_positions_f32(2, left..middle, 2)
+    b:draw(0, 0, 2, 1)
+    b:set_positions_f32(2, right..word(0x7fc00001), 1)
+    b:set_positions_f32(4, "", 0)
+    local set = b.set_positions_f32
+    rejects("packed short last pair", set, b, 1, middle..y, 2)
+    for _, bits in ipairs({0x7fc00001, 0x7f800000, 0xff800000}) do
+        rejects("packed nonfinite late component", set, b, 1, middle..y..word(bits), 2)
+    end
+    rejects("packed out-of-range write", set, b, 3, left..right, 2)
+    rejects("packed fractional count", set, b, 1, right, 0.5)
+    rejects("packed missing count", set, b, 1, right)
+    rejects("packed number coerced to bytes", set, b, 1, 12345678, 1)
+    b:draw(0, 0)
+end, {{-115,27,white}, {-59,27,white}, {21,27,white}, {69,27,white},
+      {-19,27,black}, {101,27,black}})
+
 scene("alpha-order", nil, function()
     local b = batch(tex.half_red, 4, 24, 16)
     b:set_positions(1, {-110,48, -100,48, 70,48, 80,48})
@@ -228,6 +261,37 @@ scene("alpha-order", nil, function()
     b:draw(0, 0, 3, 2)
     middle(75, 0)
 end, ordered_pixels)
+
+-- One texture change per sprite spans a full vertex buffer. The equal-texture
+-- pair after the boundary must still merge and keep both positions.
+scene("texture-run-boundary", 2052, function()
+    draw.draw_image(tex.red, 0, 0, -100, 50, 8, 8)
+    for i = 1, 2045 do
+        local image = i % 2 == 1 and tex.green or tex.red
+        draw.draw_image(image, 0, i, -180, -60, 2, 2)
+    end
+    draw.draw_image(tex.blue,  0, 2046, -50, 50, 8, 8)
+    draw.draw_image(tex.red,   0, 2047, -20, 50, 8, 8)
+    draw.draw_image(tex.green, 0, 2048,  10, 50, 8, 8)
+    draw.draw_image(tex.blue,  0, 2049,  40, 50, 8, 8)
+    draw.draw_image(tex.blue,  0, 2050,  70, 50, 8, 8)
+    draw.draw_image(tex.red,   0, 2051, 100, 50, 8, 8)
+end, {{-96,46,red}, {-46,46,blue}, {-16,46,red}, {14,46,green},
+      {44,46,blue}, {74,46,blue}, {104,46,red}, {0,0,black}})
+
+-- Consecutive texture changes share a vertex upload. A material change inside
+-- that run must take effect on this quad and persist through the next texture.
+scene("texture-run-material", 6, function()
+    draw.draw_image(tex.red, 0, 0, -90, 50, 16, 16)
+    draw.draw_image(tex.green, 0, 1, -60, 50, 16, 16)
+    draw.set_state{fog={near=-1, far=0, strength=1, color=0x0000ff}}
+    draw.draw_image(tex.red, 0, 2, -30, 50, 16, 16)
+    draw.draw_image(tex.green, 0, 3, 0, 50, 16, 16)
+    draw.reset_state("fog")
+    draw.draw_image(tex.red, 0, 4, 30, 50, 16, 16)
+    draw.draw_image(tex.green, 0, 5, 60, 50, 16, 16)
+end, {{-82,42,red}, {-52,42,green}, {-22,42,blue}, {8,42,blue},
+      {38,42,red}, {68,42,green}})
 
 -- At the overlap, the left quad supplies its green half and the right its red
 -- half. Swapping only the declaration order swaps which color dominates.
@@ -312,6 +376,32 @@ scene("empty-mask-occluder", nil, function()
     assert(stats.occluders == 1 and stats.lights == 1 and stats.commits == 1)
     occ.kill(handle)
 end, {{40,36,blue}, {16,36,blue}, {88,36,black}})
+
+local disable_at_render_end = false
+function OnRenderEnd()
+    if disable_at_render_end then
+        assert(blend_enabled(false) == false)
+        disable_at_render_end = false
+    end
+end
+
+-- Both frames leave blend disabled in the final author hook. Only pending
+-- light composition enables it again before the presentation pass.
+for _, name in ipairs({"present-blend-off", "present-blend-light"}) do
+    local lit = name == "present-blend-light"
+    local s = scene(name, nil, function()
+        draw.draw_image(tex.red, 0, 0, -50, 10, 12, 10)
+        if lit then
+            wag.light.add{kind="point", x=80, y=80, radius=12, color=0xFFFFFFFF,
+                          intensity=1, layer=0, reach="below", depth=0}
+        end
+        disable_at_render_end = true
+    end, {{-45,5,red}})
+    s.verify = function()
+        assert(not disable_at_render_end and blend_enabled() == lit, "incorrect blend enable after present")
+        blend_enabled(true)
+    end
+end
 
 scene("layer-z", 4, function()
     local b = batch(tex.red, 2, 18, 12)
@@ -511,8 +601,17 @@ function MainFrameFunc()
     end)
 end
 
+local primed = false
 function MainRenderFunc(info)
     if stopped or frame < 2 then return end
+    -- Present a snapshot before measuring. Startup window redraws can use it
+    -- while SDL processes the requested resize between render and readback.
+    if not primed then
+        draw.draw_image(tex.black, -1000, 0, -320, 180, width, height)
+        draw.capture_snapshot()
+        primed = true
+        return
+    end
     local s = scenes[next_scene]
     guarded(s.name .. " submit", function()
         if s.prepare then
@@ -538,8 +637,7 @@ function ExtFrameFunc()
         local detail = " | frame=" .. s.frame
         if s.quads ~= nil then
             local got = end_query()
-            if not background_primitives then background_primitives = got end
-            local expected = background_primitives + 2 * s.quads
+            local expected = 4 + 2 * s.quads -- black background and final presentation each draw a quad
             if got ~= expected then issues[#issues + 1] = "expected GPU primitives=" .. expected end
             detail = detail .. string.format(" GPU primitives=%d", got)
         end

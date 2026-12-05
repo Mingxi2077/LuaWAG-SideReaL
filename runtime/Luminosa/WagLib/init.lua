@@ -33,14 +33,6 @@ local boot_mod = require("WagLib.boot")
 local vocab = require("WagLib.vocab")
 local load_mod = require("WagLib.load")
 
--- 【拖拽即暂停的默认策略（2026-11-15）】
---   ⚠️ 它**必须在这里 require**（而不是到步骤 5.6 再 require）：
---   模块在装载那一刻记下"引擎预置的 on_frame_pause 空函数"，
---   用来判断工程到底有没有自己写暂停线。晚于用户脚本 require 就抓不到了。
---   【它在 Lumi 而不是 WagLib】按分层：WagLib 是**引导层**，
---   "拖拽即暂停"是一个**策略**（增强库性质）⇒ 官方库层 `Lumi`。
-local drag_pause = require("Lumi.Basic.drag_pause")
-
 -- -----------------------------------------------------------------------------
 --  记录：引导脚本已经开始跑
 -- -----------------------------------------------------------------------------
@@ -69,6 +61,9 @@ wag.log.info("引导脚本开始执行")
 --   而"必须在任何脚本之前"这条由本文件的次序保证（本文件在步骤 0 之后、
 --   在任何 Lumi/Nosa/Project 之前被读取）。
 harden.install()
+
+-- 策略仍在 Lumi；存在时在工程前捕获预置 Pause，工程后才安装。
+local drag_pause = load_mod.load_optional("Lumi.Basic.drag_pause")
 
 -- -----------------------------------------------------------------------------
 --  步骤 2：钩子槽自检
@@ -170,9 +165,11 @@ wag.log.info("步骤 4.5 完成：lumi.screen 已装配")
 -- 【为什么装在 wag.* 而不是 lumi.*】《文字与富文本排版决策》§4.6 定的名字就是
 --   `wag.text.label` / `wag.text.rich`。而"引擎侧没有字体对象"（§14.2 D2）⇒
 --   这张表是**库层装上去的**，引擎不认识它。
-local text_mod = require("Lumi.Basic.text")
-wag.text = text_mod
-wag.log.info("步骤 4.6 完成：wag.text 已装配")
+local text_mod = load_mod.load_optional("Lumi.Basic.text")
+if text_mod ~= nil then
+    wag.text = text_mod
+    wag.log.info("步骤 4.6 完成：wag.text 已装配")
+end
 
 -- -----------------------------------------------------------------------------
 --  步骤 5：按层装载
@@ -181,7 +178,12 @@ wag.log.info("步骤 4.6 完成：wag.text 已装配")
 -- 【次序固定为 ②Lumi ③Nosa ④Project】
 --   每一层可以使用它下面的各层以及它自己。模块名带层前缀，
 --   不同层不会因同名互相覆盖；需要替换请显式 require/替换文件。
-load_mod.load_layers()
+local reload_files, exact_layer_names = ...
+if type(reload_files) == "table" then
+    load_mod.load_layers(reload_files, exact_layer_names)
+else
+    load_mod.load_layers()
+end
 wag.log.info("步骤 5 完成：层装载结束")
 
 -- -----------------------------------------------------------------------------
@@ -194,7 +196,7 @@ wag.log.info("步骤 5 完成：层装载结束")
 -- 【它会不会锁死】不会：模块自己带安全阀 —— 若工程的 `on_frame_pause` 还是
 --   引擎步骤 0 预置的空函数（= 没有暂停线），它**跳过安装**并记一条 L1。
 --   否则"拖一下窗口，游戏再也回不来"。
-drag_pause.install()
+if drag_pause ~= nil then drag_pause.install() end
 
 -- -----------------------------------------------------------------------------
 --  步骤 5.7：on_game_init（层装载完成后的一次，2026-11-18 新增）

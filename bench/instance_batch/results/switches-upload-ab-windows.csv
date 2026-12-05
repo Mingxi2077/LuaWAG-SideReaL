@@ -1,0 +1,15 @@
+case,metric,arm,rounds,p50,p95
+switches,unpaced_frame_ms,baseline,6,4.90467505,5.6483501
+switches,unpaced_frame_ms,quad-ebo,6,3.924375,4.60860005
+switches,unpaced_frame_ms,segment-vbo,6,3.923375,4.70835
+mixed,unpaced_frame_ms,baseline,6,0.8189249999999999,1.0404499999999999
+mixed,unpaced_frame_ms,quad-ebo,6,0.74794995,1.10550005
+mixed,unpaced_frame_ms,segment-vbo,6,0.8425750000000001,1.17509995
+mixed-60hz-quad-ebo,work_ms,baseline,6,1.4064999999999999,2.3914999999999997
+mixed-60hz-quad-ebo,work_ms,quad-ebo,6,1.3515000000000001,2.112
+mixed-60hz-segment-vbo,work_ms,baseline,6,1.4165,2.482
+mixed-60hz-segment-vbo,work_ms,segment-vbo,6,1.3555000000000001,2.251
+collision-moving-4-pairs,unpaced_frame_ms,baseline,4,3.90510005,4.69350005
+collision-moving-4-pairs,unpaced_frame_ms,quad-ebo,4,4.032899975,5.22015
+collision-moving-6-pairs,unpaced_frame_ms,baseline,6,3.93195,4.5695499
+collision-moving-6-pairs,unpaced_frame_ms,quad-ebo,6,4.081974949999999,5.15755

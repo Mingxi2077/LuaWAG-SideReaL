@@ -1,4 +1,9 @@
-"""Run the public Lua instance-batch contract against a private copy of a Windows player."""
+"""Run the public Lua instance-batch contract against a private Windows or Linux Release player.
+
+Configure the player with -DWAG_NO_EXTERNAL_DEPS=OFF. On a headless Linux host:
+    SDL_AUDIO_DRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python3 tests/run_instance_batch.py --build-dir build/linux-release
+Add --lua-jit to exercise the JIT player.
+"""
 
 import argparse
 import json
@@ -16,11 +21,15 @@ import zlib
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
 PROBE = TESTS / "instance_batch_probe"
+WINDOWS = sys.platform == "win32"
+PLAYER_NAME = "LuaWAG.exe" if WINDOWS else "LuaWAG"
 CONTROL = ["control-empty", "control-image", "control-alpha"]
 CONTRACT = ["api-logic", "empty", "zero-positions", "anchor", "freeze", "next-frame",
-            "atomic", "dense-keys", "counted-prefix", "alpha-order", "within-range",
+            "atomic", "dense-keys", "counted-prefix", "packed-positions", "alpha-order", "texture-run-boundary",
+            "texture-run-material", "within-range",
             "container-order", "light-mask", "light-fill-next", "empty-mask-occluder",
-            "layer-z", "resources", "glyph-versions", "glyph-subrect-versions", "large-viewport", "coroutine-error"]
+            "present-blend-off", "present-blend-light", "layer-z", "resources", "glyph-versions",
+            "glyph-subrect-versions", "large-viewport", "coroutine-error"]
 
 
 def write_png(path, pixels):
@@ -55,10 +64,11 @@ def build_probe(release, build, project):
 
 
 def stage(work, package, release):
-    player = work / "LuaWAG.exe"
+    player = work / PLAYER_NAME
     shutil.copy2(package / player.name, player)
-    for dll in package.glob("*.dll"):
-        shutil.copy2(dll, work / dll.name)
+    if WINDOWS:
+        for dll in package.glob("*.dll"):
+            shutil.copy2(dll, work / dll.name)
     for layer in ["WagLib", "Lumi"]:
         shutil.copytree(package / "Luminosa" / layer, work / "Luminosa" / layer)
     project = work / "Luminosa" / "Project"
@@ -78,13 +88,16 @@ def stage(work, package, release):
     return player
 
 
-def run(player, control_only):
+def run(player, control_only, lua_jit):
     env = {k: v for k, v in os.environ.items() if not k.startswith("WAG_")}
     env.update(WAG_INSTANCE_CONTROL="1" if control_only else "0", WAG_SHOW_DIALOG="0")
     try:
-        proc = subprocess.run([str(player), "--non-interactive", "--no-focus-pause", "--diagnostics"],
+        args = [str(player), "--non-interactive", "--no-focus-pause", "--diagnostics"]
+        if lua_jit:
+            args.append("--lua-jit")
+        proc = subprocess.run(args,
                               cwd=player.parent, env=env, capture_output=True, timeout=30,
-                              creationflags=subprocess.CREATE_NO_WINDOW)
+                              creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0)
         status = proc.returncode
         stderr = proc.stderr.decode("utf-8", errors="replace")
     except subprocess.TimeoutExpired as exc:
@@ -92,6 +105,9 @@ def run(player, control_only):
         stderr = (exc.stderr or b"").decode("utf-8", errors="replace")
     log = player.parent / "engine.log"
     lines = log.read_text(encoding="utf-8-sig", errors="replace").splitlines() if log.is_file() else []
+    mode = "JIT" if lua_jit else "解释执行"
+    if (lua_jit or not control_only) and not any(line.endswith("执行模式为" + mode) for line in lines):
+        raise RuntimeError(f"Player did not report the requested Lua execution mode: {mode}")
     receipts = []
     perf = player.parent / "debug/perf_log.jsonl"
     calls = {}
@@ -123,13 +139,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path, default=ROOT / "build/release",
                         help="configured Release build with CMakeCache.txt and the probe toolchain")
-    parser.add_argument("--package", type=Path, help="release directory containing LuaWAG.exe")
+    parser.add_argument("--package", type=Path, help=f"release directory containing {PLAYER_NAME}")
     parser.add_argument("--control-only", action="store_true", help="run just the existing draw_image controls")
+    parser.add_argument("--lua-jit", action="store_true", help="run the same player contracts with the JIT enabled")
     parser.add_argument("--prepare-only", action="store_true", help="stage all inputs without launching a player")
     args = parser.parse_args()
     package = args.package
     if package is None:
-        matches = list((args.build_dir / "bin").glob("*/LuaWAG.exe"))
+        matches = list((args.build_dir / "bin").glob(f"*/{PLAYER_NAME}"))
         if len(matches) != 1:
             parser.error(f"found {len(matches)} release players; select the directory with --package")
         package = matches[0].parent
@@ -139,7 +156,7 @@ def main():
         if args.prepare_only:
             print("Built the test probe and staged the player, fixture, textures and light shaders. Player was not started.")
         else:
-            run(player, args.control_only)
+            run(player, args.control_only, args.lua_jit)
 
 
 if __name__ == "__main__":

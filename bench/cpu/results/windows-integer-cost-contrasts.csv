@@ -1,0 +1,79 @@
+﻿contrast,before,after,metric,before_ms,after_ms,median_delta_ms,lower,rounds
+"initial numeric tag, same DLL",dual/number/copy,dual/integer/copy,p50_ms,0.149125,0.144499975,-0.004700024999999997,7,8
+"initial numeric tag, same DLL",dual/number/copy,dual/integer/copy,p95_ms,0.21825,0.21509995,-0.005549999999999999,6,8
+"initial numeric tag, same DLL",dual/number/copy,dual/integer/copy,p99_ms,0.2227,0.23075,-0.0057000000000000245,5,8
+"initial numeric tag, same DLL",dual/number/add,dual/integer/add,p50_ms,0.329625,0.303975,-0.026174975000000017,7,8
+"initial numeric tag, same DLL",dual/number/add,dual/integer/add,p95_ms,0.35895,0.33135000000000003,-0.02560000000000004,7,8
+"initial numeric tag, same DLL",dual/number/add,dual/integer/add,p99_ms,0.42270005,0.37009994999999996,-0.05855000000000002,5,8
+"initial numeric tag, same DLL",dual/number/branch,dual/integer/branch,p50_ms,0.559875,0.40995,-0.15052500000000002,8,8
+"initial numeric tag, same DLL",dual/number/branch,dual/integer/branch,p95_ms,0.6256500500000001,0.4763,-0.1266,8,8
+"initial numeric tag, same DLL",dual/number/branch,dual/integer/branch,p99_ms,0.6517,0.52810005,-0.14689999999999995,6,8
+"initial numeric tag, same DLL",dual/number/masks,dual/integer/masks,p50_ms,0.463999975,0.436749975,-0.027175000000000005,8,8
+"initial numeric tag, same DLL",dual/number/masks,dual/integer/masks,p95_ms,0.5205,0.46575005,-0.05975000000000005,8,8
+"initial numeric tag, same DLL",dual/number/masks,dual/integer/masks,p99_ms,0.53845,0.48414999999999997,-0.03684994999999999,7,8
+"initial numeric tag, same DLL",dual/number/select,dual/integer/select,p50_ms,0.33407502499999997,0.33089999999999997,-0.002700024999999967,6,8
+"initial numeric tag, same DLL",dual/number/select,dual/integer/select,p95_ms,0.35614999999999997,0.35505,-0.015949999999999992,5,8
+"initial numeric tag, same DLL",dual/number/select,dual/integer/select,p99_ms,0.36565005000000006,0.37544999999999995,-0.003550100000000056,5,8
+"DLL, float-tagged initial cells",single/number/copy,dual/number/copy,p50_ms,0.14957505,0.149125,-0.0010250250000000127,6,8
+"DLL, float-tagged initial cells",single/number/copy,dual/number/copy,p95_ms,0.21875,0.21825,-0.0015999999999999903,5,8
+"DLL, float-tagged initial cells",single/number/copy,dual/number/copy,p99_ms,0.23825005,0.2227,-0.007000099999999981,5,8
+"DLL, float-tagged initial cells",single/number/add,dual/number/add,p50_ms,0.333674975,0.329625,-0.004800025000000013,7,8
+"DLL, float-tagged initial cells",single/number/add,dual/number/add,p95_ms,0.37585,0.35895,-0.015499999999999986,6,8
+"DLL, float-tagged initial cells",single/number/add,dual/number/add,p99_ms,0.39535,0.42270005,0.032,3,8
+"DLL, float-tagged initial cells",single/number/branch,dual/number/branch,p50_ms,0.5956250249999999,0.559875,-0.033899999999999986,8,8
+"DLL, float-tagged initial cells",single/number/branch,dual/number/branch,p95_ms,0.6330000499999999,0.6256500500000001,-0.01525004999999996,4,8
+"DLL, float-tagged initial cells",single/number/branch,dual/number/branch,p99_ms,0.70784995,0.6517,-0.02529995000000007,4,8
+"DLL, float-tagged initial cells",single/number/masks,dual/number/masks,p50_ms,0.49712499999999993,0.463999975,-0.03384999999999996,8,8
+"DLL, float-tagged initial cells",single/number/masks,dual/number/masks,p95_ms,0.52605005,0.5205,-0.004150050000000044,4,8
+"DLL, float-tagged initial cells",single/number/masks,dual/number/masks,p99_ms,0.5642499999999999,0.53845,-0.023850099999999985,5,8
+"DLL, float-tagged initial cells",single/number/select,dual/number/select,p50_ms,0.50755,0.33407502499999997,-0.171950025,8,8
+"DLL, float-tagged initial cells",single/number/select,dual/number/select,p95_ms,0.52169995,0.35614999999999997,-0.16419999999999996,8,8
+"DLL, float-tagged initial cells",single/number/select,dual/number/select,p99_ms,0.5414501,0.36565005000000006,-0.16785,8,8
+periodic arithmetic added to table transport,single/number/copy,single/number/add,p50_ms,0.14957505,0.333674975,0.18274995,0,8
+periodic arithmetic added to table transport,single/number/copy,single/number/add,p95_ms,0.21875,0.37585,0.1516,0,8
+periodic arithmetic added to table transport,single/number/copy,single/number/add,p99_ms,0.23825005,0.39535,0.1405999,0,8
+conditional bonus with floating or integer modulo,single/number/add,single/number/branch,p50_ms,0.333674975,0.5956250249999999,0.262075025,0,8
+conditional bonus with floating or integer modulo,single/number/add,single/number/branch,p95_ms,0.37585,0.6330000499999999,0.2594000999999999,0,8
+conditional bonus with floating or integer modulo,single/number/add,single/number/branch,p99_ms,0.39535,0.70784995,0.30385000000000006,0,8
+two powers of two changed to masks,single/number/branch,single/number/masks,p50_ms,0.5956250249999999,0.49712499999999993,-0.09939995000000004,8,8
+two powers of two changed to masks,single/number/branch,single/number/masks,p95_ms,0.6330000499999999,0.52605005,-0.10965004999999994,7,8
+two powers of two changed to masks,single/number/branch,single/number/masks,p99_ms,0.70784995,0.5642499999999999,-0.12330005000000005,6,8
+conditional addition vs shift/multiply selection,single/number/masks,single/number/select,p50_ms,0.49712499999999993,0.50755,0.011799949999999976,1,8
+conditional addition vs shift/multiply selection,single/number/masks,single/number/select,p95_ms,0.52605005,0.52169995,-0.003699999999999981,5,8
+conditional addition vs shift/multiply selection,single/number/masks,single/number/select,p99_ms,0.5642499999999999,0.5414501,-0.02890005000000001,6,8
+periodic arithmetic added to table transport,dual/integer/copy,dual/integer/add,p50_ms,0.144499975,0.303975,0.15935002499999998,0,8
+periodic arithmetic added to table transport,dual/integer/copy,dual/integer/add,p95_ms,0.21509995,0.33135000000000003,0.11785000000000001,0,8
+periodic arithmetic added to table transport,dual/integer/copy,dual/integer/add,p99_ms,0.23075,0.37009994999999996,0.14859994999999998,0,8
+conditional bonus with floating or integer modulo,dual/integer/add,dual/integer/branch,p50_ms,0.303975,0.40995,0.10694995000000002,0,8
+conditional bonus with floating or integer modulo,dual/integer/add,dual/integer/branch,p95_ms,0.33135000000000003,0.4763,0.14809995,1,8
+conditional bonus with floating or integer modulo,dual/integer/add,dual/integer/branch,p99_ms,0.37009994999999996,0.52810005,0.14980005,0,8
+two powers of two changed to masks,dual/integer/branch,dual/integer/masks,p50_ms,0.40995,0.436749975,0.025299975000000058,0,8
+two powers of two changed to masks,dual/integer/branch,dual/integer/masks,p95_ms,0.4763,0.46575005,-0.009450000000000014,5,8
+two powers of two changed to masks,dual/integer/branch,dual/integer/masks,p99_ms,0.52810005,0.48414999999999997,-0.01874999999999999,5,8
+conditional addition vs shift/multiply selection,dual/integer/masks,dual/integer/select,p50_ms,0.436749975,0.33089999999999997,-0.10589997499999998,8,8
+conditional addition vs shift/multiply selection,dual/integer/masks,dual/integer/select,p95_ms,0.46575005,0.35505,-0.10915,7,8
+conditional addition vs shift/multiply selection,dual/integer/masks,dual/integer/select,p99_ms,0.48414999999999997,0.37544999999999995,-0.10940000000000003,6,8
+periodic arithmetic added to table transport,single/integer/copy,single/integer/add,p50_ms,0.148799975,0.33215,0.18437502499999997,0,8
+periodic arithmetic added to table transport,single/integer/copy,single/integer/add,p95_ms,0.2134,0.3563,0.15260005,0,8
+periodic arithmetic added to table transport,single/integer/copy,single/integer/add,p99_ms,0.217,0.39514994999999997,0.17684999999999998,0,8
+conditional bonus with floating or integer modulo,single/integer/add,single/integer/branch,p50_ms,0.33215,0.599374975,0.27152495,0,8
+conditional bonus with floating or integer modulo,single/integer/add,single/integer/branch,p95_ms,0.3563,0.6319499500000001,0.27069995,0,8
+conditional bonus with floating or integer modulo,single/integer/add,single/integer/branch,p99_ms,0.39514994999999997,0.66664995,0.26554995,0,8
+two powers of two changed to masks,single/integer/branch,single/integer/masks,p50_ms,0.599374975,0.501699975,-0.09974997500000005,8,8
+two powers of two changed to masks,single/integer/branch,single/integer/masks,p95_ms,0.6319499500000001,0.5456999499999999,-0.08975005000000003,8,8
+two powers of two changed to masks,single/integer/branch,single/integer/masks,p99_ms,0.66664995,0.57555,-0.06919999999999998,7,8
+conditional addition vs shift/multiply selection,single/integer/masks,single/integer/select,p50_ms,0.501699975,0.508824975,0.007399975000000003,0,8
+conditional addition vs shift/multiply selection,single/integer/masks,single/integer/select,p95_ms,0.5456999499999999,0.5501,-0.0038500500000000493,5,8
+conditional addition vs shift/multiply selection,single/integer/masks,single/integer/select,p99_ms,0.57555,0.5730999999999999,-0.021400050000000004,5,8
+periodic arithmetic added to table transport,dual/number/copy,dual/number/add,p50_ms,0.149125,0.329625,0.182024975,0,8
+periodic arithmetic added to table transport,dual/number/copy,dual/number/add,p95_ms,0.21825,0.35895,0.14215,0,8
+periodic arithmetic added to table transport,dual/number/copy,dual/number/add,p99_ms,0.2227,0.42270005,0.19450005,0,8
+conditional bonus with floating or integer modulo,dual/number/add,dual/number/branch,p50_ms,0.329625,0.559875,0.2293999999999999,0,8
+conditional bonus with floating or integer modulo,dual/number/add,dual/number/branch,p95_ms,0.35895,0.6256500500000001,0.27260005,0,8
+conditional bonus with floating or integer modulo,dual/number/add,dual/number/branch,p99_ms,0.42270005,0.6517,0.26039994999999994,1,8
+two powers of two changed to masks,dual/number/branch,dual/number/masks,p50_ms,0.559875,0.463999975,-0.09384999999999999,8,8
+two powers of two changed to masks,dual/number/branch,dual/number/masks,p95_ms,0.6256500500000001,0.5205,-0.07910005000000006,7,8
+two powers of two changed to masks,dual/number/branch,dual/number/masks,p99_ms,0.6517,0.53845,-0.09244999999999998,7,8
+conditional addition vs shift/multiply selection,dual/number/masks,dual/number/select,p50_ms,0.463999975,0.33407502499999997,-0.12857500000000002,8,8
+conditional addition vs shift/multiply selection,dual/number/masks,dual/number/select,p95_ms,0.5205,0.35614999999999997,-0.1593,8,8
+conditional addition vs shift/multiply selection,dual/number/masks,dual/number/select,p99_ms,0.53845,0.36565005000000006,-0.17044989999999993,7,8

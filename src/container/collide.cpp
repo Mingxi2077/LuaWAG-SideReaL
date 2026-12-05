@@ -2,7 +2,7 @@
 // container/collide.cpp
 //
 // 三段流水线的具体形状：
-// ① rebuild：侧表 → items_ → 均匀网格
+// ① rebuild：侧表 → items_ →（pair 请求需要时）均匀网格
 // ② check：网格候选对 → 组对过滤 → 窄相 → 回调
 // ③ check_one：单容器 vs 一组RO(n)，不走网格）
 //
@@ -22,7 +22,18 @@ collision_world::collision_world(container_pool_set& pools, float cell_size)
     : pools_(pools), grid_(cell_size) {}
 
 void collision_world::rebuild() {
+    rebuild_(true);
+}
+
+void collision_world::rebuild_for_check_one() {
+    rebuild_(false);
+}
+
+void collision_world::rebuild_(bool build_grid) {
     items_.clear();
+    pairs_.clear();
+    pairs_valid_ = false;
+    candidate_count_ = 0;
     grid_.clear();
 
     for (std::uint32_t p = 0; p < static_cast<std::uint32_t>(pools_.pool_count());
@@ -46,22 +57,36 @@ void collision_world::rebuild() {
                 make_handle(p, e.container, pool.generation_of(e.container));
             items_.push_back(item_ref{h, e});
 
-            const hit_aabb box = hit_world_aabb(e, c.x, c.y, c.rot);
-            grid_.insert(static_cast<std::uint32_t>(items_.size() - 1), box);
+            if (build_grid) {
+                const hit_aabb box = hit_world_aabb(e, c.x, c.y, c.rot);
+                grid_.insert(static_cast<std::uint32_t>(items_.size() - 1), box, c.group);
+            }
         }
     }
 }
 
 void collision_world::check(std::uint8_t gA, std::uint8_t gB, report_fn fn,
-                            void* user) {
-    grid_.candidate_pairs(pairs_);
+                            void* user, bool single_request) {
+ // 单组对只物化匹配的候选。多个请求共享完整候选表，各回调后仍复查句柄与位姿。
+    if (!pairs_valid_) {
+        if (single_request) {
+            candidate_count_ = grid_.group_pairs(gA, gB, pairs_);
+        } else {
+            grid_.candidate_pairs(pairs_);
+            candidate_count_ = pairs_.size();
+            pairs_valid_ = true;
+        }
+    }
 
     for (const auto& pr : pairs_) {
         const item_ref& A = items_[pr.first];
         const item_ref& B = items_[pr.second];
 
-        container* ca = pools_.get(A.h);
-        container* cb = pools_.get(B.h);
+        const container* ca = pools_.try_get(A.h);
+        const container* cb = pools_.try_get(B.h);
+        if (ca == nullptr || cb == nullptr) {
+            continue;
+        }
 
         const bool direct = (ca->group == gA && cb->group == gB);
         const bool swapped = (ca->group == gB && cb->group == gA);
@@ -85,7 +110,11 @@ void collision_world::check(std::uint8_t gA, std::uint8_t gB, report_fn fn,
 
 void collision_world::check_one(handle h, std::uint8_t gB, report_fn fn,
                                 void* user) {
-    container* c = pools_.get(h);
+    const container* c = pools_.try_get(h);
+    if (c == nullptr) {
+        // 登记时校验过来源，逻辑结束前可能已 kill 或 replace。
+        return;
+    }
 
     const std::uint32_t pool_id = handle_pool(h);
     const std::uint32_t index = handle_index(h);
@@ -99,8 +128,8 @@ void collision_world::check_one(handle h, std::uint8_t gB, report_fn fn,
         if (item.h == h) {
             continue;
         }
-        container* cb = pools_.get(item.h);
-        if (cb->group != gB) {
+        const container* cb = pools_.try_get(item.h);
+        if (cb == nullptr || cb->group != gB) {
             continue;
         }
         if (!hit_overlap(*e, c->x, c->y, c->rot, item.e, cb->x, cb->y,

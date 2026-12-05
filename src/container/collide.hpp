@@ -33,18 +33,24 @@ public:
 
  /// 帧初：把各池侧表里的条目投影成网格条目。
     void rebuild();
+    /// 仅当本帧只有 check_one 请求时调用；不构建它用不到的网格。
+    void rebuild_for_check_one();
 
  /// 检 group A 与 group B；每对命中调用一次 fn（按句柄升序的报告顺序不保证，
  /// 但**同一对每帧最多一次**）。
-    void check(std::uint8_t gA, std::uint8_t gB, report_fn fn, void* user);
+    /// single_request 仅用于整轮唯一的组对，要求自 rebuild 起组标签未变。
+    void check(std::uint8_t gA, std::uint8_t gB, report_fn fn, void* user,
+               bool single_request = false);
 
  /// 一侧只有一个容器时的快路径（的 check_one）。
     void check_one(handle h, std::uint8_t gB, report_fn fn, void* user);
 
     [[nodiscard]] std::size_t item_count() const noexcept { return items_.size(); }
-    [[nodiscard]] std::size_t candidate_count() const noexcept { return pairs_.size(); }
+    [[nodiscard]] std::uint64_t candidate_count() const noexcept { return candidate_count_; }
 
 private:
+    void rebuild_(bool build_grid);
+
     struct item_ref {
         handle h;
         hit_entry e;
@@ -54,6 +60,8 @@ private:
     uniform_grid grid_;
     std::vector<item_ref> items_;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> pairs_;
+    bool pairs_valid_ = false;
+    std::uint64_t candidate_count_ = 0;
 };
 
 } // namespace wag::container

@@ -1,0 +1,7 @@
+experiment,metric,control_ms,candidate_ms,raw_faster,noise,adjusted_faster,adjusted_slower
+frame,p50_ms,0.31505,0.330250025,3,1.2550016398819286,0,0
+frame,p95_ms,0.61880005,0.64639995,3,1.587622903412377,0,0
+frame,p99_ms,0.9045501,0.94125005,3,1.5257933253353693,1,0
+setter,p50_ms,0.0243,0.013199975,6,,,
+setter,p95_ms,0.03249995,0.02135005,6,,,
+setter,p99_ms,0.05580005,0.03029995,5,,,

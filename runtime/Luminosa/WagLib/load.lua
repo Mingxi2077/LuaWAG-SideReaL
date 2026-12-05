@@ -23,6 +23,28 @@ local M = {}
 
 local resolve = require("WagLib.resolve")
 
+-- 只识别目标模块的搜索耗尽；依赖缺失与执行错误仍由 require 原样抛出。
+function M.load_optional(name)
+    local loaders, missing = package.loaders, {}
+    local function search_missing(request)
+        if request == name then return function() return missing end end
+    end
+    table.insert(loaders, search_missing)
+    local ok, value = pcall(require, name)
+    for i, searcher in ipairs(loaders) do
+        if searcher == search_missing then
+            table.remove(loaders, i)
+            break
+        end
+    end
+    if not ok then error(value, 0) end
+    if value == missing then
+        package.loaded[name] = nil
+        return nil
+    end
+    return value
+end
+
 --- 按 ②③④ 的次序装载所有层。
 --
 -- 【调用点】init.lua 的步骤 5，在映射层装配之后。
@@ -33,9 +55,9 @@ local resolve = require("WagLib.resolve")
 --
 -- 【它不返回值】单个模块的装载失败不应当让整局失败 —— 那属于"可降级的
 --   资源失败"那一类（记 L2 后继续）。而"某一层整个不存在"更轻（记 L1）。
-function M.load_layers()
+function M.load_layers(reload_files, exact_layer_names)
     for _, layer in ipairs(resolve.layers) do
-        M.load_one_layer(layer)
+        M.load_one_layer(layer, reload_files, exact_layer_names)
     end
 end
 
@@ -45,8 +67,8 @@ end
 --
 -- 【已定：缺失某一层 ⇒ 引擎仍要能起，记 L1 并继续】
 --   因此"目录不存在 ⇒ 模块列表为空 ⇒ 什么都不装"是正常路径，不是错误。
-function M.load_one_layer(layer)
-    local modules = resolve.list_modules(layer)
+function M.load_one_layer(layer, reload_files, exact_layer_names)
+    local modules = resolve.list_modules(layer, reload_files, exact_layer_names)
 
     if #modules == 0 then
         -- 【它不是错误】缺失某一层是合法的（例如一个项目只用官方库，

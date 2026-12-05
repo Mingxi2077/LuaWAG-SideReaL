@@ -1,0 +1,6 @@
+﻿case,single-interp,single-jit,dual-interp,dual-jit
+lua/arithmetic/negative-times-zero,"('return', 'number:-0', 'number:-Inf')","('return', 'number:-0', 'number:-Inf')","('return', 'number:+0', 'number:+Inf')","('return', 'number:+0', 'number:+Inf')"
+encoding/string.buffer/42,"('return', 'string:""070000000000004540""')","('return', 'string:""070000000000004540""')","('return', 'string:""062a000000""')","('return', 'string:""062a000000""')"
+encoding/string.buffer/42.0,"('return', 'string:""070000000000004540""')","('return', 'string:""070000000000004540""')","('return', 'string:""062a000000""')","('return', 'string:""062a000000""')"
+encoding/string.buffer/min,"('return', 'string:""07000000000000e0c1""')","('return', 'string:""07000000000000e0c1""')","('return', 'string:""0600000080""')","('return', 'string:""0600000080""')"
+encoding/string.buffer/pushed-integer,"('return', 'string:""070000000000009e40""')","('return', 'string:""070000000000009e40""')","('return', 'string:""0680070000""')","('return', 'string:""0680070000""')"

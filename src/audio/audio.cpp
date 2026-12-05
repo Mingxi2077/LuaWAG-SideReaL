@@ -3,7 +3,7 @@
 //
 //  【本文件里唯一"跨线程"的地方】
 //    · stream_callback —— 跑在 **SDL 的音频线程**
-//    · apply_ / render_ / finish_ —— 只被 callback 调用，只碰 POD
+//    · apply_ / render_ / finish_ —— callback 使用；关停同步后主线程可清理 voice
 //    其余全部在主线程。两条 ring 是唯一的通信手段。
 // =============================================================================
 
@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 
 #include "error/error.hpp"
 #include "log/log.hpp"
@@ -140,23 +141,44 @@ void system::init() {
 }
 
 void system::shutdown() {
+    muted_.store(true, std::memory_order_relaxed);
 #if defined(WAG_HAVE_SDL3)
     if (stream_ != nullptr) {
         auto* stream = static_cast<SDL_AudioStream*>(stream_);
         stream_ = nullptr;
-        muted_.store(true, std::memory_order_relaxed);
-        // 【先暂停再销毁】SDL 在这里停掉音频线程；之后回调不会再进来，
-        //   所以 voice 表与 PCM 都可以安全丢弃。
+        // 销毁返回后本流的回调不再运行，才能由主线程归还 voice 持有。
         SDL_PauseAudioStreamDevice(stream);
         SDL_DestroyAudioStream(stream);
         log::record("audio", "音频设备已关闭");
     }
 #endif
+    // SDL 销毁返回后不再有回调；无设备也必须归还未交接的持有。
+    for (const auto& c : pending_) {
+        if (c.kind == cmd_kind::play && c.data != nullptr) {
+            c.data->refs.fetch_sub(1, std::memory_order_release);
+        }
+    }
+    pending_.clear();
+    command c;
+    while (send_.pop(c)) {
+        if (c.kind == cmd_kind::play && c.data != nullptr) {
+            c.data->refs.fetch_sub(1, std::memory_order_release);
+        }
+    }
+    for (auto& v : voices_) {
+        if (v.active) { finish_(v); }
+    }
+    pump();
+    active_.clear();
+    paused_.clear();
+    music_voice_.store(0, std::memory_order_relaxed);
+    music_handle_.store(0, std::memory_order_relaxed);
 }
 
 // -----------------------------------------------------------------------------
 //  音频线程：回调
 // -----------------------------------------------------------------------------
+#if defined(WAG_HAVE_SDL3)
 void system::stream_callback(void* userdata, SDL_AudioStream* stream,
                              int additional_amount, int total_amount) {
     (void)total_amount;
@@ -184,6 +206,7 @@ void system::stream_callback(void* userdata, SDL_AudioStream* stream,
         done += n;
     }
 }
+#endif
 
 // -----------------------------------------------------------------------------
 //  音频线程：应用命令
@@ -204,7 +227,12 @@ void system::apply_(const command& c) {
             }
             if (target == nullptr) { target = oldest; }
         }
-        if (target == nullptr) { return; }
+        if (target == nullptr) {
+            if (c.data != nullptr) {
+                c.data->refs.fetch_sub(1, std::memory_order_release);
+            }
+            return;
+        }
         if (target->active) { finish_(*target); }
         target->active = true;
         target->id = c.id;
@@ -222,9 +250,7 @@ void system::apply_(const command& c) {
             music_voice_.store(c.id, std::memory_order_relaxed);
             music_handle_.store(c.handle, std::memory_order_relaxed);
         }
-        if (c.data != nullptr) {
-            c.data->refs.fetch_add(1, std::memory_order_relaxed);
-        }
+        // 发送命令的持有直接交给 voice。
         break;
     }
     case cmd_kind::stop: {
@@ -294,7 +320,7 @@ void system::finish_(voice_slot& v) {
         music_handle_.store(0, std::memory_order_relaxed);
     }
     if (v.data != nullptr) {
-        v.data->refs.fetch_sub(1, std::memory_order_relaxed);
+        v.data->refs.fetch_sub(1, std::memory_order_release);
         v.data = nullptr;
     }
     event e;
@@ -396,7 +422,7 @@ void system::render_(std::int16_t* out, int frames) {
 // -----------------------------------------------------------------------------
 //  主线程：解码（两条路径只负责"得到 PCM"，之后的登记完全共用）
 // -----------------------------------------------------------------------------
-bool system::decode_wav(const char* path, std::vector<std::int16_t>& samples,
+bool system::decode_wav(const char* path, bool wav_import, std::vector<std::int16_t>& samples,
                         int& channels, int& rate, std::string& error) {
 #if defined(WAG_HAVE_SDL3)
     SDL_AudioSpec spec{};
@@ -407,26 +433,48 @@ bool system::decode_wav(const char* path, std::vector<std::int16_t>& samples,
         return false;
     }
 
-    // 【固定格式】只接受 44100 / 2 声道 / s16；其余 L3（不静默改格式）
-    if (spec.format != SDL_AUDIO_S16 || spec.channels != kChannels || spec.freq != kSampleRate) {
+    std::unique_ptr<Uint8, decltype(&SDL_free)> buffer(data, SDL_free);
+    if (wav_import && spec.format == SDL_AUDIO_S16 && spec.channels == 1 && spec.freq == 48000) {
+        // SDL 的输入和输出长度都是 int；单声道转双声道可能扩大缓冲。
+        constexpr auto limit = std::numeric_limits<int>::max();
+        const std::uint64_t frames = len / sizeof(std::int16_t);
+        const auto dst_frames = (frames * kSampleRate + spec.freq - 1) / spec.freq;
+        if (len > static_cast<Uint32>(limit) || dst_frames * 4 > static_cast<std::uint64_t>(limit)) {
+            error = "WAV 长度超出 SDL 整段转换上限";
+            return false;
+        }
+        const SDL_AudioSpec target{SDL_AUDIO_S16, kChannels, kSampleRate};
+        Uint8* converted = nullptr;
+        int bytes = 0;
+        if (!SDL_ConvertAudioSamples(&spec, buffer.get(), static_cast<int>(len),
+                                     &target, &converted, &bytes)) {
+            error = std::string("WAV 转换失败：") + SDL_GetError();
+            return false;
+        }
+        buffer.reset(converted);
+        len = static_cast<Uint32>(bytes);
+    } else if (spec.format != SDL_AUDIO_S16 || spec.channels != kChannels || spec.freq != kSampleRate) {
         char got[128];
         std::snprintf(got, sizeof(got), "format=0x%X channels=%d rate=%d",
                       static_cast<unsigned>(spec.format),
                       static_cast<int>(spec.channels),
                       static_cast<int>(spec.freq));
-        SDL_free(data);
         error = std::string("WAV 格式不符（") + got + "）";
         return false;
     }
 
+    if (wav_import && (len == 0 || len % (kChannels * sizeof(std::int16_t)) != 0)) {
+        error = "WAV 解码没有得到完整的双声道采样帧";
+        return false;
+    }
     samples.resize(len / sizeof(std::int16_t));
-    std::memcpy(samples.data(), data, len);
-    SDL_free(data);
+    if (len) std::memcpy(samples.data(), buffer.get(), len);
     channels = kChannels;
     rate = kSampleRate;
     return true;
 #else
     (void)path;
+    (void)wav_import;
     (void)samples;
     (void)channels;
     (void)rate;
@@ -494,10 +542,19 @@ bool system::decode_ogg(const char* path, std::vector<std::int16_t>& samples,
 //  主线程：加载 + 登记（两种格式共用这一条）
 // -----------------------------------------------------------------------------
 std::uint64_t system::load(const char* name, const char* path) {
+    return load_(name, path, false);
+}
+
+std::uint64_t system::import_wav(const char* name, const char* path) {
+    return load_(name, path, true);
+}
+
+std::uint64_t system::load_(const char* name, const char* path, bool wav_import) {
+    const char* api = wav_import ? "wag.audio.import_wav" : "wag.audio.load";
     if (name == nullptr || *name == '\0' || path == nullptr || *path == '\0') {
         error_value e;
         e.cls = error_class::boundary_validation;
-        e.where = "wag.audio.load 的 name / path";
+        e.where = wav_import ? "wag.audio.import_wav 的 name / path" : "wag.audio.load 的 name / path";
         e.got = (name == nullptr || *name == '\0') ? "name 为空" : "path 为空";
         e.want = "非空音频名 + 非空路径";
         fail_boundary(e);
@@ -518,12 +575,12 @@ std::uint64_t system::load(const char* name, const char* path) {
     std::string error;
 
     bool ok = false;
-    if (is_ogg) {
+    if (is_ogg && !wav_import) {
         ok = decode_ogg(path_text.c_str(), decoded, channels, rate, error);
     } else if (is_wav) {
-        ok = decode_wav(path_text.c_str(), decoded, channels, rate, error);
+        ok = decode_wav(path_text.c_str(), wav_import, decoded, channels, rate, error);
     } else {
-        error = "只认识 .wav / .ogg（第一版不猜格式）";
+        error = wav_import ? "WAV 格式不符：需要 .wav 路径" : "只认识 .wav / .ogg（第一版不猜格式）";
     }
 
     if (!ok) {
@@ -533,44 +590,33 @@ std::uint64_t system::load(const char* name, const char* path) {
         e.cls = (error.rfind("格式不符", 0) == 0 || error.find("格式不符") != std::string::npos)
                     ? error_class::boundary_validation
                     : error_class::resource_failure;
-        e.where = "wag.audio.load";
-        e.got = std::string(name) + "（" + path_text + "）：" + error;
-        e.want = "44100 Hz / 2 声道 / 16bit 的 .wav 或 .ogg";
+        e.where = api;
+        const std::string detail = std::string(name) + "（" + path_text + "）：" + error;
+        e.got = detail;
+        e.want = wav_import ? "48000 Hz 单声道或 44100 Hz 双声道的 PCM16 .wav"
+                            : "44100 Hz / 2 声道 / 16bit 的 .wav 或 .ogg";
         fail_boundary(e);
     }
 
-    // 槽位分配。
-    //
-    // 【为什么不能无脑复用】**有人还在播**这一份时，就地覆盖采样 = 让音频线程
-    //   读到半新半旧的内存（比崩溃更难查）。⇒ 复用的前提是 `refs == 0`；
-    //   否则另开一个槽，让旧样本自然播完、引用归零后再回到空闲表。
+    // 解码成功才撤销旧登记；已受理的命令和 voice 继续持有旧样本。
+    unload(name);
+
     std::uint32_t slot = 0;
     bool reused = false;
-    const auto it = pcm_by_name_.find(name);
-    if (it != pcm_by_name_.end()) {
-        slot = it->second;
+    for (std::size_t i = pcm_free_.size(); i > 0; --i) {
+        const std::uint32_t candidate = pcm_free_[i - 1];
+        if (pcm_slots_[candidate]->refs.load(std::memory_order_acquire) != 0) {
+            continue;  // 忙候选留在表里，归还后仍能回收。
+        }
+        slot = candidate;
         reused = true;
-    } else {
-        // 只在"没人播"的空闲槽里挑；挑不到就新建
-        while (!pcm_free_.empty()) {
-            const std::uint32_t candidate = pcm_free_.back();
-            pcm_free_.pop_back();
-            if (pcm_slots_[candidate]->refs.load(std::memory_order_relaxed) == 0) {
-                slot = candidate;
-                reused = true;
-                break;
-            }
-        }
-        if (!reused) {
-            slot = static_cast<std::uint32_t>(pcm_slots_.size());
-            pcm_slots_.push_back(std::make_unique<pcm>());
-        }
+        pcm_free_[i - 1] = pcm_free_.back();
+        pcm_free_.pop_back();
+        break;
     }
-    // 同名覆盖但旧样本仍在播 ⇒ 换一个新槽（旧槽留在空闲表里等引用归零）
-    if (reused && pcm_slots_[slot]->refs.load(std::memory_order_relaxed) > 0) {
+    if (!reused) {
         slot = static_cast<std::uint32_t>(pcm_slots_.size());
         pcm_slots_.push_back(std::make_unique<pcm>());
-        reused = false;
     }
 
     pcm& p = *pcm_slots_[slot];
@@ -606,12 +652,12 @@ void system::unload(const char* name) {
 
     pcm& p = *pcm_slots_[slot];
     p.gen += 1;            // 旧句柄立刻失效（与图片同族的"代数 +1"）
-    if (p.refs.load(std::memory_order_relaxed) == 0) {
+    if (p.refs.load(std::memory_order_acquire) == 0) {
         p.samples.clear();
         p.samples.shrink_to_fit();
         p.frames = 0;
     }
-    // 有人在播 ⇒ 采样先留着；pump 里在 refs 归零后回收（见 retired_ 的处理）
+    // 命令或 voice 仍持有时保留样本，pump 在归零后回收。
     pcm_free_.push_back(slot);
 }
 
@@ -656,7 +702,8 @@ std::uint32_t system::play(std::uint64_t handle, float volume, float pan, bool l
         error_value e;
         e.cls = error_class::boundary_validation;
         e.where = "wag.audio.play 的句柄";
-        e.got = std::to_string(handle);
+        const auto handle_text = std::to_string(handle);
+        e.got = handle_text;
         e.want = "一个仍有效的音频句柄（同名覆盖 / 卸载后旧句柄失效）";
         fail_boundary(e);
     }
@@ -665,7 +712,8 @@ std::uint32_t system::play(std::uint64_t handle, float volume, float pan, bool l
         error_value e;
         e.cls = error_class::boundary_validation;
         e.where = "wag.audio.play 的句柄";
-        e.got = std::to_string(handle);
+        const auto handle_text = std::to_string(handle);
+        e.got = handle_text;
         e.want = "一个仍有效的音频句柄（同名覆盖 / 卸载后旧句柄失效）";
         fail_boundary(e);
     }
@@ -732,6 +780,7 @@ std::uint32_t system::play(std::uint64_t handle, float volume, float pan, bool l
         return id;
     }
     pending_.push_back(c);
+    p.refs.fetch_add(1, std::memory_order_relaxed);
     active_[id] = 1;
     return id;
 }
@@ -867,6 +916,9 @@ void system::commit() {
     int dropped = 0;
     for (const auto& c : pending_) {
         if (!send_.push(c)) {
+            if (c.kind == cmd_kind::play && c.data != nullptr) {
+                c.data->refs.fetch_sub(1, std::memory_order_release);
+            }
             ++dropped;
         }
     }
@@ -884,6 +936,15 @@ void system::pump() {
     while (recv_.pop(e)) {
         active_.erase(e.id);
         paused_.erase(e.id);
+    }
+    // 回收以持有归零为准，不依赖可能丢失的 voice 回执。
+    for (const std::uint32_t slot : pcm_free_) {
+        pcm& p = *pcm_slots_[slot];
+        if (p.frames != 0 && p.refs.load(std::memory_order_acquire) == 0) {
+            p.samples.clear();
+            p.samples.shrink_to_fit();
+            p.frames = 0;
+        }
     }
 }
 

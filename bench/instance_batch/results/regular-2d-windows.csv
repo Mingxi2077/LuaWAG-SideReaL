@@ -1,0 +1,82 @@
+case,opponent,side_route,metric,side_ms,opponent_ms,noise,wins,within_1_05,within_1_25,verdict,scope,session
+collision-moving,Godot,group,p50_ms,0.981249975,1.02975,1.1972433460076046,1,1,6,descriptive only,"Same circle queries and hit moments; broadphase, body types, synchronization and result APIs differ.",group-confirmed-godot
+collision-moving,Godot,group,p95_ms,1.66880005,2.8815,1.4057971014492754,5,5,6,descriptive only,"Same circle queries and hit moments; broadphase, body types, synchronization and result APIs differ.",group-confirmed-godot
+collision-moving,Godot,group,p99_ms,2.54055,4.138,1.4065863214799386,6,6,6,descriptive only,"Same circle queries and hit moments; broadphase, body types, synchronization and result APIs differ.",group-confirmed-godot
+collision-moving,Unity,group,p50_ms,0.994949975,1.03835,1.1334113190730837,1,2,6,descriptive only,"Same circle queries and hit moments; broadphase, body types, synchronization and result APIs differ.",group-confirmed-unity
+collision-moving,Unity,group,p95_ms,1.60730005,1.74555,1.3380715636159932,1,1,4,descriptive only,"Same circle queries and hit moments; broadphase, body types, synchronization and result APIs differ.",group-confirmed-unity
+collision-moving,Unity,group,p99_ms,2.11860005,2.4536,1.3413689664575947,1,1,3,descriptive only,"Same circle queries and hit moments; broadphase, body types, synchronization and result APIs differ.",group-confirmed-unity
+atlas,Godot,public,p50_ms,0.5312,0.73775,1.1610108303249098,6,6,6,lead,,integrated-atlas-godot
+atlas,Godot,public,p95_ms,0.77965005,1.487,1.4732472324723247,6,6,6,lead,,integrated-atlas-godot
+atlas,Godot,public,p99_ms,0.9736499,1.9835,1.6400791034937376,3,4,6,undetermined,,integrated-atlas-godot
+atlas,Unity,public,p50_ms,0.5179,0.151325,1.258401444099451,0,0,0,descriptive only,Unity initializes atlas UVs once and updates mesh positions; SideReaL submits regions per frame.,integrated-atlas-unity
+atlas,Unity,public,p95_ms,0.78215,2.2437,1.4099079673135853,6,6,6,descriptive only,Unity initializes atlas UVs once and updates mesh positions; SideReaL submits regions per frame.,integrated-atlas-unity
+atlas,Unity,public,p99_ms,1.0545,2.60295,1.471593075573858,6,6,6,descriptive only,Unity initializes atlas UVs once and updates mesh positions; SideReaL submits regions per frame.,integrated-atlas-unity
+collision-moving,Unity,one,p50_ms,4.313175025,0.871675,1.0748229833556013,0,0,0,descriptive only,"Same circle queries and hit moments; broadphase, body types, synchronization and result APIs differ.",integrated-collision-moving-unity
+collision-moving,Unity,one,p95_ms,5.4108999,1.27365,1.2078825995807128,0,0,0,descriptive only,"Same circle queries and hit moments; broadphase, body types, synchronization and result APIs differ.",integrated-collision-moving-unity
+collision-moving,Unity,one,p99_ms,6.20055005,1.61805,1.2978340172709106,0,0,0,descriptive only,"Same circle queries and hit moments; broadphase, body types, synchronization and result APIs differ.",integrated-collision-moving-unity
+lighting-1080p,Godot,public,p50_ms,0.257325,0.288,1.4996216863473077,1,1,2,undetermined,,integrated-lighting-1080p-godot
+lighting-1080p,Godot,public,p95_ms,0.7823,1.0805,1.808695652173913,1,1,2,undetermined,,integrated-lighting-1080p-godot
+lighting-1080p,Godot,public,p99_ms,1.32600005,2.039,1.845764854614412,3,3,3,undetermined,,integrated-lighting-1080p-godot
+lighting-1080p,Unity,public,p50_ms,0.26187505,0.193675,1.8085096736297686,0,0,0,undetermined,,integrated-lighting-1080p-unity
+lighting-1080p,Unity,public,p95_ms,0.81775,2.52335,1.4439807383627608,6,6,6,lead,,integrated-lighting-1080p-unity
+lighting-1080p,Unity,public,p99_ms,1.31755,3.11095,1.5168642066153475,6,6,6,lead,,integrated-lighting-1080p-unity
+lighting,Godot,public,p50_ms,0.240399975,0.294,1.2903701234567901,2,3,5,undetermined,,integrated-lighting-godot
+lighting,Godot,public,p95_ms,0.7367,0.91,1.6209150326797386,2,2,2,undetermined,,integrated-lighting-godot
+lighting,Godot,public,p99_ms,1.23320005,1.784,1.593685300903843,2,2,3,undetermined,,integrated-lighting-godot
+lighting,Unity,public,p50_ms,0.25715,0.162325,1.497855975922836,0,0,0,undetermined,,integrated-lighting-unity
+lighting,Unity,public,p95_ms,0.84195,2.5969,1.4727810156581684,6,6,6,lead,,integrated-lighting-unity
+lighting,Unity,public,p99_ms,1.25770005,2.93195,1.6133220732608466,5,5,6,lead,,integrated-lighting-unity
+overdraw,Godot,public,p50_ms,0.68834995,0.47125,1.1595881595881596,0,0,0,descriptive only,SideReaL cycles three sampled alpha textures in draw order. The opponent uses colored geometry; equivalent final blending does not equate material switches.,integrated-overdraw-godot
+overdraw,Godot,public,p95_ms,1.42385,1.4005,1.3602199816681944,0,0,3,descriptive only,SideReaL cycles three sampled alpha textures in draw order. The opponent uses colored geometry; equivalent final blending does not equate material switches.,integrated-overdraw-godot
+overdraw,Godot,public,p99_ms,1.90289995,2.0905,1.3195374315276933,1,3,3,descriptive only,SideReaL cycles three sampled alpha textures in draw order. The opponent uses colored geometry; equivalent final blending does not equate material switches.,integrated-overdraw-godot
+overdraw,Unity,public,p50_ms,0.529274975,0.157675,1.2953456536618755,0,0,0,descriptive only,SideReaL cycles three sampled alpha textures in draw order. The opponent uses colored geometry; equivalent final blending does not equate material switches.,integrated-overdraw-unity
+overdraw,Unity,public,p95_ms,1.1256,2.543,1.2069679369125024,6,6,6,descriptive only,SideReaL cycles three sampled alpha textures in draw order. The opponent uses colored geometry; equivalent final blending does not equate material switches.,integrated-overdraw-unity
+overdraw,Unity,public,p99_ms,1.89779995,3.18095,1.3066916488222697,6,6,6,descriptive only,SideReaL cycles three sampled alpha textures in draw order. The opponent uses colored geometry; equivalent final blending does not equate material switches.,integrated-overdraw-unity
+particle-logic,Godot,public,p50_ms,0.341625025,0.5805,1.2919750369822485,6,6,6,descriptive only,SideReaL accumulates sums in the update loop; the opponent traverses particle state again.,integrated-particle-logic-godot
+particle-logic,Godot,public,p95_ms,0.9437,1.4905,1.3999437482280197,5,6,6,descriptive only,SideReaL accumulates sums in the update loop; the opponent traverses particle state again.,integrated-particle-logic-godot
+particle-logic,Godot,public,p99_ms,1.37105,2.1985,1.46852893161618,4,5,6,descriptive only,SideReaL accumulates sums in the update loop; the opponent traverses particle state again.,integrated-particle-logic-godot
+particle-logic,Unity,public,p50_ms,0.34849995,0.2032,1.550378335324572,0,0,0,descriptive only,SideReaL accumulates sums in the update loop; the opponent traverses particle state again.,integrated-particle-logic-unity
+particle-logic,Unity,public,p95_ms,1.08270005,2.86405,1.3928786342191053,6,6,6,descriptive only,SideReaL accumulates sums in the update loop; the opponent traverses particle state again.,integrated-particle-logic-unity
+particle-logic,Unity,public,p99_ms,1.71085005,3.5708,1.5300608519269776,6,6,6,descriptive only,SideReaL accumulates sums in the update loop; the opponent traverses particle state again.,integrated-particle-logic-unity
+replay-churn,Godot,public,p50_ms,0.422599975,0.498,1.2440943524300843,2,5,5,descriptive only,Native object lifetimes and post-sampling replay differ: recorded prefix vs native replay with continuation.,integrated-replay-churn-godot
+replay-churn,Godot,public,p95_ms,0.7466,1.01,1.6441647597254005,1,1,3,descriptive only,Native object lifetimes and post-sampling replay differ: recorded prefix vs native replay with continuation.,integrated-replay-churn-godot
+replay-churn,Godot,public,p99_ms,0.98125,1.595,2.092419522326064,1,1,1,descriptive only,Native object lifetimes and post-sampling replay differ: recorded prefix vs native replay with continuation.,integrated-replay-churn-godot
+replay-churn,Unity,public,p50_ms,0.447025,0.363975,1.1709261434740756,0,0,2,descriptive only,Native object lifetimes and post-sampling replay differ: recorded prefix vs native replay with continuation.,integrated-replay-churn-unity
+replay-churn,Unity,public,p95_ms,0.94575,2.5575,1.3331433998100666,6,6,6,descriptive only,Native object lifetimes and post-sampling replay differ: recorded prefix vs native replay with continuation.,integrated-replay-churn-unity
+replay-churn,Unity,public,p99_ms,1.24275,3.1229,1.3303259123507112,6,6,6,descriptive only,Native object lifetimes and post-sampling replay differ: recorded prefix vs native replay with continuation.,integrated-replay-churn-unity
+switches,Godot,public,p50_ms,5.41472505,4.94575,1.0620703011523192,0,0,6,undetermined,,integrated-switches-godot
+switches,Godot,public,p95_ms,6.2165,5.833,1.1991097414826228,0,0,1,undetermined,,integrated-switches-godot
+switches,Godot,public,p99_ms,7.0825,6.3255,1.572020269450176,0,0,0,undetermined,,integrated-switches-godot
+switches,Unity,public,p50_ms,5.548875,0.987525,1.0932087984828969,0,0,0,undetermined,,integrated-switches-unity
+switches,Unity,public,p95_ms,6.24390005,1.64195,1.349892409864235,0,0,0,undetermined,,integrated-switches-unity
+switches,Unity,public,p99_ms,6.77664995,2.01165,1.3881418174534286,0,0,0,undetermined,,integrated-switches-unity
+target,Godot,public,p50_ms,0.609625025,0.83475,1.1950150078988941,5,5,6,descriptive only,SideReaL presents its normal internal framebuffer. The opponent adds an explicit offscreen pass.,integrated-target-godot
+target,Godot,public,p95_ms,1.082,1.7725,1.2617474615094426,5,5,6,descriptive only,SideReaL presents its normal internal framebuffer. The opponent adds an explicit offscreen pass.,integrated-target-godot
+target,Godot,public,p99_ms,1.70845,2.6825,1.3726655348047538,4,5,5,descriptive only,SideReaL presents its normal internal framebuffer. The opponent adds an explicit offscreen pass.,integrated-target-godot
+target,Unity,public,p50_ms,0.625825025,0.178425,1.301661962997805,0,0,0,descriptive only,SideReaL presents its normal internal framebuffer. The opponent adds an explicit offscreen pass.,integrated-target-unity
+target,Unity,public,p95_ms,1.098,2.35305,1.341534008683068,6,6,6,descriptive only,SideReaL presents its normal internal framebuffer. The opponent adds an explicit offscreen pass.,integrated-target-unity
+target,Unity,public,p99_ms,1.60300005,2.83535,1.4605099931082013,5,5,6,descriptive only,SideReaL presents its normal internal framebuffer. The opponent adds an explicit offscreen pass.,integrated-target-unity
+text,Godot,public,p50_ms,0.353625,0.4105,1.55575881006865,0,0,0,descriptive only,SideReaL builds 48 character entries per row; Godot slices a repeated alphabet.,integrated-text-godot
+text,Godot,public,p95_ms,0.68524995,0.799,1.6786970030017647,0,0,1,descriptive only,SideReaL builds 48 character entries per row; Godot slices a repeated alphabet.,integrated-text-godot
+text,Godot,public,p99_ms,0.9807,1.092,1.636610597676088,1,1,1,descriptive only,SideReaL builds 48 character entries per row; Godot slices a repeated alphabet.,integrated-text-godot
+text,Unity,public,p50_ms,0.417350025,0.8653,1.136102635254762,6,6,6,descriptive only,Unity updates retained Text rows and a canvas; SideReaL builds and submits native glyph runs.,integrated-text-unity
+text,Unity,public,p95_ms,0.74085,1.2705,1.4180443632134252,5,6,6,descriptive only,Unity updates retained Text rows and a canvas; SideReaL builds and submits native glyph runs.,integrated-text-unity
+text,Unity,public,p99_ms,0.99345005,1.5966,1.573329007138222,3,3,6,descriptive only,Unity updates retained Text rows and a canvas; SideReaL builds and submits native glyph runs.,integrated-text-unity
+tile-scroll,Godot,public,p50_ms,0.398850075,0.42675,1.2364066193853427,0,2,5,undetermined,,integrated-tile-scroll-godot
+tile-scroll,Godot,public,p95_ms,0.71250005,0.7495,1.6408364083640836,0,0,1,undetermined,,integrated-tile-scroll-godot
+tile-scroll,Godot,public,p99_ms,1.04935,1.1145,1.71353711790393,1,1,1,undetermined,,integrated-tile-scroll-godot
+tile-scroll,Unity,public,p50_ms,0.50725,0.21445,1.17063051416165,0,0,0,descriptive only,Unity rebuilds a dynamic indexed mesh; SideReaL submits individual sampled atlas regions.,integrated-tile-scroll-unity
+tile-scroll,Unity,public,p95_ms,1.2034999,2.82205,1.3110255175734231,6,6,6,descriptive only,Unity rebuilds a dynamic indexed mesh; SideReaL submits individual sampled atlas regions.,integrated-tile-scroll-unity
+tile-scroll,Unity,public,p99_ms,1.62719995,3.53525,1.251356483993489,6,6,6,descriptive only,Unity rebuilds a dynamic indexed mesh; SideReaL submits individual sampled atlas regions.,integrated-tile-scroll-unity
+mixed,Godot,public,p50_ms,1.056875,1.10775,1.175909090909091,0,0,5,descriptive only,SideReaL cycles three sampled alpha textures in draw order. The opponent uses colored geometry; equivalent final blending does not equate material switches.,settled-mixed-godot
+mixed,Godot,public,p95_ms,1.73419995,1.978,1.1693227091633467,2,3,6,descriptive only,SideReaL cycles three sampled alpha textures in draw order. The opponent uses colored geometry; equivalent final blending does not equate material switches.,settled-mixed-godot
+mixed,Godot,public,p99_ms,2.43775005,3.06,1.302945301542777,2,4,6,descriptive only,SideReaL cycles three sampled alpha textures in draw order. The opponent uses colored geometry; equivalent final blending does not equate material switches.,settled-mixed-godot
+mixed,Unity,public,p50_ms,1.05995,0.256725,1.3070303917978763,0,0,0,descriptive only,SideReaL cycles three sampled alpha textures in draw order. The opponent uses colored geometry; equivalent final blending does not equate material switches.,settled-mixed-unity
+mixed,Unity,public,p95_ms,1.8963,2.58365,1.298930371284583,5,6,6,descriptive only,SideReaL cycles three sampled alpha textures in draw order. The opponent uses colored geometry; equivalent final blending does not equate material switches.,settled-mixed-unity
+mixed,Unity,public,p99_ms,2.61929995,3.18015,1.2891470600526558,1,2,6,descriptive only,SideReaL cycles three sampled alpha textures in draw order. The opponent uses colored geometry; equivalent final blending does not equate material switches.,settled-mixed-unity
+particles,Godot,public,p50_ms,0.28184995,0.49625,1.400424463822767,6,6,6,lead,,settled-particles-godot
+particles,Godot,public,p95_ms,0.91425,1.322,1.582734846308532,2,2,5,undetermined,,settled-particles-godot
+particles,Godot,public,p99_ms,1.6096,2.409,1.6974035615069647,2,2,4,undetermined,,settled-particles-godot
+particles,Unity,public,p50_ms,0.311875,0.188675,1.605879650895728,0,0,0,descriptive only,Unity updates an indexed quad mesh; SideReaL uploads positions to a retained instance batch.,settled-particles-unity
+particles,Unity,public,p95_ms,0.8437,2.3937,1.371525962944905,6,6,6,descriptive only,Unity updates an indexed quad mesh; SideReaL uploads positions to a retained instance batch.,settled-particles-unity
+particles,Unity,public,p99_ms,1.45325005,2.8873,1.589728148657949,6,6,6,descriptive only,Unity updates an indexed quad mesh; SideReaL uploads positions to a retained instance batch.,settled-particles-unity

@@ -52,15 +52,16 @@ def power():
     return dict(ac_line=int(status[0]), scheme=guid[0].decode().lower())
 
 
-def prepare(engine):
-    bench.inputs(engine, bench.GODOT)
+def prepare(engine, lua_jit=False, godot=None):
+    godot = godot or bench.GODOT
+    bench.inputs(engine, godot)
     run = bench.BUILD / "instance-batch" / ("formal-32k-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     run.mkdir(parents=True)
     archive = run / "godot-player"
     archive.mkdir()
-    for p in (bench.GODOT, bench.GODOT.with_suffix(".pck")):
+    for p in (godot, godot.with_suffix(".pck")):
         shutil.copy2(p, archive / p.name)
-    bench.stage(run, engine, archive / bench.GODOT.name, (SIDE, GODOT))
+    bench.stage(run, engine, archive / godot.name, (SIDE, GODOT), lua_jit=lua_jit)
     (run / "runtime").mkdir()
     bench.write_csv(run / "schedule.csv", schedule())
     print(run)
@@ -248,12 +249,22 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("check")
-    actions.add_parser("prepare").add_argument("--engine", type=Path, default=bench.SIDEREAL)
+    prepare_parser = actions.add_parser("prepare")
+    prepare_parser.add_argument("--engine", type=Path, default=bench.SIDEREAL)
+    prepare_parser.add_argument("--godot", type=Path, default=bench.GODOT)
+    prepare_parser.add_argument("--side-route", choices=("batch-count", "batch-f32"), default=SIDE)
+    prepare_parser.add_argument("--lua-jit", action="store_true")
     for name in ("run", "score", "repeat-invalid"):
         actions.add_parser(name).add_argument("session", type=Path)
     args = parser.parse_args()
+    if args.action in ("run", "score", "repeat-invalid"):
+        saved_routes = {r["route"] for r in rows(args.session / "schedule.csv") if r["kind"] == "S"}
+        if saved_routes not in ({"batch-count"}, {"batch-f32"}):
+            parser.error(f"Unexpected SideReaL route in {args.session}/schedule.csv")
+        SIDE, = saved_routes
     if args.action == "prepare":
-        prepare(args.engine.resolve())
+        SIDE = args.side_route
+        prepare(args.engine.resolve(), args.lua_jit, args.godot.resolve())
     elif args.action == "run":
         measure(args.session.resolve())
     elif args.action == "repeat-invalid":

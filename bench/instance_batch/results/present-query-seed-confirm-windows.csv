@@ -1,0 +1,13 @@
+pair,arm,run,mode,import,play_p50,play_p95,play_p99,replay_p50,replay_p95,replay_p99
+1,early,jit-1-early,jit,self,0.4545,1.001,1.574,0.452,0.853,1.098
+1,baseline,jit-1-baseline,jit,self,0.518,1.1,1.759,0.6005,1.117,1.442
+2,baseline,jit-2-baseline,jit,self,0.578,1.219,1.551,0.5225,1.082,1.445
+2,early,jit-2-early,jit,self,0.4525,1.03,1.62,0.44,0.948,1.552
+3,early,jit-3-early,jit,self,0.4715,1.003,1.71,0.495,1.0,1.383
+3,baseline,jit-3-baseline,jit,self,0.5525,1.023,1.377,0.563,1.15,1.502
+4,baseline,jit-4-baseline,jit,self,0.564,1.004,1.599,0.5834999999999999,1.042,1.872
+4,early,jit-4-early,jit,self,0.455,0.894,1.454,0.455,1.02,1.615
+5,early,jit-5-early,jit,self,0.453,0.941,1.425,0.4505,1.112,1.362
+5,baseline,jit-5-baseline,jit,self,0.5405,1.229,1.913,0.525,1.039,1.865
+6,baseline,jit-6-baseline,jit,self,0.5455000000000001,1.141,1.603,0.597,1.341,1.961
+6,early,jit-6-early,jit,self,0.4605,1.093,2.168,0.487,1.05,1.231

@@ -1,0 +1,7 @@
+sample,case,metric,side_ms,godot_ms,noise,wins,within_105,side_verdict,opponent_wins,faster_engine
+material-20261205,overdraw,p50_ms,0.31575005,0.527,1.1433296382730456,6,6,lead,0,SideReaL
+material-20261205,overdraw,p95_ms,0.58835,1.031,1.3817142857142857,5,5,lead,0,SideReaL
+material-20261205,overdraw,p99_ms,0.82229995,1.5235,1.5401284109149278,3,4,undetermined,0,unresolved
+mixed-20261205,mixed,p50_ms,0.644324975,1.4925,1.2059078747871093,6,6,lead,0,SideReaL
+mixed-20261205,mixed,p95_ms,1.11869995,2.2725,1.2841178462580427,6,6,lead,0,SideReaL
+mixed-20261205,mixed,p99_ms,1.38305,2.776,1.3379670884571973,6,6,lead,0,SideReaL

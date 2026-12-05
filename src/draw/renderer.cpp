@@ -793,6 +793,10 @@ void renderer::begin_frame(const space::transform& transform,
 // =============================================================================
 
 void renderer::end_frame() {
+    end_frame_(nullptr);
+}
+
+void renderer::end_frame_(std::optional<bool>* blend_for_present) {
  // 【职责边界】①排序 + 发射（绘序统一管线）②帧末 flush（触发③）
  // ③帧末销毁挂起的纹理（"卸载在帧末生效"）
  // "全屏回画 + 效果"与"绑回屏幕"随屏幕与画布那批落地。
@@ -800,10 +804,12 @@ void renderer::end_frame() {
  // 【它不呈现】呈现是阶段 12 的事，属于窗口（platform::window::present）。
  // 把换缓冲放在这里会让"谁负责呈现"有两个答案。
 #if defined(WAG_HAVE_SDL3)
-    sort_and_emit_draws_();
+    sort_and_emit_draws_(nullptr, blend_for_present);
     flush_batch_();
     render_light_pass_(); // 未 commit 的光：帧末按默认单带走一次
  // 【探针的调用点已移到阶段 12（快照之后）】见 frame.cpp 的 stage_present
+#else
+    (void)blend_for_present;
 #endif
  // 【必须在 flush 之后】本帧已收集的绘制项此刻都已经绑过、画完了，删除才安全。
     flush_pending_destroy_tex_();
@@ -914,15 +920,22 @@ void renderer::set_present_filter(present_filter filter) noexcept {
     present_filter_ = filter;
 }
 
+bool renderer::can_present_() const noexcept {
+    return ctx_.is_valid() && scene_target_.fbo != 0 && output_w_ > 0 && output_h_ > 0;
+}
+
 void renderer::present_frame() {
+    present_frame_(std::nullopt);
+}
+
+void renderer::present_frame_(std::optional<bool> blend_before_flush) {
 #if defined(WAG_HAVE_SDL3)
-    if (!ctx_.is_valid() || scene_target_.fbo == 0 || output_w_ <= 0 ||
-        output_h_ <= 0) {
+    if (!can_present_()) {
         return;
     }
     ensure_present_resources_();
 
-    const GLboolean blend_was = glIsEnabled(GL_BLEND);
+    const bool blend_was = blend_before_flush ? *blend_before_flush : glIsEnabled(GL_BLEND) == GL_TRUE;
 
     const space::fit_box fit = space::fit_into(
         static_cast<double>(scene_target_.w),
@@ -965,11 +978,13 @@ void renderer::present_frame() {
     gl_api::use_program(0);
     glViewport(0, 0, output_w_, output_h_);
     // present 自己关过混合；恢复给下一帧的字形/半透明内容。
-    if (blend_was == GL_TRUE) {
+    if (blend_was) {
         glEnable(GL_BLEND);
     } else {
         glDisable(GL_BLEND);
     }
+#else
+    (void)blend_before_flush;
 #endif
 }
 
@@ -1836,7 +1851,8 @@ void renderer::collect_triangles_(const vertex* gpu, std::size_t count,
 // 排序 + 发射（end_frame）—— 批缓冲此时退为"发射目标"
 // =============================================================================
 
-void renderer::sort_and_emit_draws_(const band_def* mask_band) {
+void renderer::sort_and_emit_draws_(const band_def* mask_band,
+                                    std::optional<bool>* blend_for_present) {
     upload_instance_positions_();
     if (mask_band) render_band_mask_(mask_band->from, mask_band->to);
     // 所有入口按实际收集顺序 push_back。同键时稳定排序保留这一顺序。
@@ -1845,6 +1861,13 @@ void renderer::sort_and_emit_draws_(const band_def* mask_band) {
                          return std::tie(a.stage, a.layer, a.z) <
                                 std::tie(b.stage, b.layer, b.z);
                      });
+
+    // 本轮最后一个公开绘制钩子已结束。普通和实例发射只设置混合因子与方程。
+    // 有分段提交或待合成灯时，present 仍需在光照完成后读取混合开关。
+    if (blend_for_present && !frame_commits_ && lights_.empty() &&
+        !draw_items_.empty() && can_present_()) {
+        *blend_for_present = glIsEnabled(GL_BLEND) == GL_TRUE;
+    }
 
  // ---- 逐项发射进批缓冲 ----
  // 【触发① 装不下】项的顶点/索引放不下 ⇒ 先 flush（保持提交顺序）。
@@ -1870,9 +1893,20 @@ void renderer::sort_and_emit_draws_(const band_def* mask_band) {
         pending_params_[k] = 0.0f;
     }
 
-    for (const draw_item& item : draw_items_) {
+    const auto effective_texture = [this](const draw_item& item) {
+        return item.tex ? item.tex : white_texture_;
+    };
+    std::size_t run_begin = 0;
+    std::size_t run_end = 0;
+    gl_api::int_t first_vertex = -1;
+    const auto flush_current = [&] {
+        flush_batch_(first_vertex);
+        first_vertex = -1;
+    };
+    for (std::size_t i = 0; i < draw_items_.size(); ++i) {
+        const draw_item& item = draw_items_[i];
         if (item.topology == geometry_kind::instances) {
-            flush_batch_();
+            flush_current();
             const auto& batch = instance_batches_[item.vertex_begin];
             apply_blend_state_(item.blend);
             emit_instance_geometry_(batch, item.tex ? item.tex : white_texture_, false);
@@ -1883,8 +1917,7 @@ void renderer::sort_and_emit_draws_(const band_def* mask_band) {
         }
  // ---- 触发②：纹理或混合状态变了 ⇒ 先把攒的送走，再换状态 ----
  // 【为什么必须在 append 之前】批缓冲里所有顶点共用一套采样器状态 + 混合状态。
-        const gl_api::uint_t item_tex =
-            (item.tex != 0) ? item.tex : white_texture_;
+        const gl_api::uint_t item_tex = effective_texture(item);
         const bool tex_changed = (item_tex != pending_tex_);
  // 【UV 倒数也要独立判定】它原本只随纹理变化更新，但**自定义着色器**
  // 的纹理恒为白纹理（tex 不变），而变化的是 inv_size（四边形包围盒）⇒
@@ -1911,11 +1944,10 @@ void renderer::sort_and_emit_draws_(const band_def* mask_band) {
             }
         }
 
-        if ((tex_changed || blend_changed || alpha_changed || vcolor_changed ||
-             fog_changed ||
-             shader_changed || params_changed || inv_changed) &&
-            batch_index_count_ != 0) {
-            flush_batch_();
+        const bool material_changed = blend_changed || alpha_changed || vcolor_changed ||
+                                      fog_changed || shader_changed || params_changed || inv_changed;
+        if ((tex_changed || material_changed) && batch_index_count_ != 0) {
+            flush_current();
         }
  // 【为什么状态更新在 if 外面】缓冲区为空时不必 flush 一个空批，
  // 但**状态仍然必须更新** —— 否则下一项会带着旧状态入批（那是最坏的一类静默错）。
@@ -1953,7 +1985,44 @@ void renderer::sort_and_emit_draws_(const band_def* mask_band) {
  // ---- 触发①：装不下 ----
         if (batch_vertex_count_ + item.vertex_count > batch_buffer_capacity ||
             batch_index_count_ + item.index_count > batch_buffer_capacity * 3) {
-            flush_batch_();
+            flush_current();
+        }
+
+        if (i >= run_end && batch_vertex_count_ == 0 && !mask_band) {
+            // 排序后连续且每次换纹理，原绘序本来就会逐项发射。末项可能与下一项合批时留给普通路径。
+            std::size_t next = i;
+            constexpr std::size_t max_quads = batch_buffer_capacity / 4;
+            while (next < draw_items_.size() && next - i < max_quads) {
+                const auto& q = draw_items_[next];
+                if (q.topology != geometry_kind::fan || q.vertex_count != 4 ||
+                    q.index_count != 6 || q.shader_program != 0 ||
+                    q.vertex_begin != item.vertex_begin + 4 * (next - i)) break;
+                if (next + 1 < draw_items_.size() &&
+                    draw_items_[next + 1].topology != geometry_kind::instances &&
+                    effective_texture(q) == effective_texture(draw_items_[next + 1])) break;
+                ++next;
+            }
+            if (next - i >= 2) {
+                run_begin = i;
+                run_end = next;
+                gl_api::bind_buffer(gl_api::array_buffer, vbo_);
+                const auto bytes = 4 * (run_end - run_begin) * sizeof(vertex);
+                gl_api::buffer_data(gl_api::array_buffer, static_cast<gl_api::sizeiptr_t>(bytes),
+                                    frame_vertices_.data() + item.vertex_begin, gl_api::stream_draw);
+            }
+        }
+        if (i < run_end) {
+            first_vertex = static_cast<gl_api::int_t>(4 * (i - run_begin));
+            // 段内上一笔已经提交，顶点在同一 VBO。只换纹理时直接沿用其余 GL 状态。
+            if (i != run_begin && !material_changed) {
+                gl_api::bind_texture(GL_TEXTURE_2D, item_tex);
+                gl_api::draw_arrays(GL_TRIANGLE_FAN, first_vertex, 4);
+                ++stat_submissions_;
+                ++stat_flushes_;
+                stat_vertices_ += 4;
+                first_vertex = -1;
+                continue;
+            }
         }
 
         const std::uint16_t base = static_cast<std::uint16_t>(batch_vertex_count_);
@@ -1985,7 +2054,7 @@ void renderer::sort_and_emit_draws_(const band_def* mask_band) {
         batch_vertex_count_ += item.vertex_count;
     }
 
-    flush_batch_(); // 触发③：帧末（把最后一批送走）
+    flush_current(); // 触发③：帧末（把最后一批送走）
 
     clear_draw_items_();
     frame_vertices_.clear();
@@ -1993,7 +2062,7 @@ void renderer::sort_and_emit_draws_(const band_def* mask_band) {
     instance_stream_.clear();
 }
 
-void renderer::flush_batch_() {
+void renderer::flush_batch_(gl_api::int_t first_vertex) {
  // 【空缓冲不是 flush】没有发生提交 ⇒ 不计数（否则统计在说谎）。
     if (batch_index_count_ == 0) {
         return;
@@ -2102,16 +2171,23 @@ void renderer::flush_batch_() {
  // 顶点与索引整包上传（GL_STREAM_DRAW 的语义即"每次写入、draw 几次就丢"）。
  // 【纹理已落地（2026-10-18）】每次 flush 绑的是 `pending_tex_`（白纹理兜底）；
  // "页"这一维随**纹理数组**那批接入（那时 `u_texture` 会变成数组采样器）。
-    gl_api::bind_buffer(gl_api::array_buffer, vbo_);
-    gl_api::buffer_data(gl_api::array_buffer,
-                        static_cast<gl_api::sizeiptr_t>(batch_vertex_count_ *
-                                                        sizeof(vertex)),
-                        batch_buffer_, gl_api::stream_draw);
-    gl_api::bind_buffer(gl_api::element_array_buffer, ibo_);
-    gl_api::buffer_data(gl_api::element_array_buffer,
-                        static_cast<gl_api::sizeiptr_t>(batch_index_count_ *
-                                                        sizeof(std::uint16_t)),
-                        batch_indices_, gl_api::stream_draw);
+    if (first_vertex < 0) {
+        gl_api::bind_buffer(gl_api::array_buffer, vbo_);
+        gl_api::buffer_data(gl_api::array_buffer,
+                            static_cast<gl_api::sizeiptr_t>(batch_vertex_count_ *
+                                                            sizeof(vertex)),
+                            batch_buffer_, gl_api::stream_draw);
+    }
+    // Ordinary items contribute at least three vertices. Only one four-vertex
+    // fan can produce 4 vertices and 6 indices here. Keep custom programs indexed.
+    const bool single_fan = batch_vertex_count_ == 4 && batch_index_count_ == 6 && cs == nullptr;
+    if (!single_fan) {
+        gl_api::bind_buffer(gl_api::element_array_buffer, ibo_);
+        gl_api::buffer_data(gl_api::element_array_buffer,
+                            static_cast<gl_api::sizeiptr_t>(batch_index_count_ *
+                                                            sizeof(std::uint16_t)),
+                            batch_indices_, gl_api::stream_draw);
+    }
  // 【自定义着色器：这一批可能覆盖整帧（含信箱边）】
  // ⚠️ 只关 scissor 不够：**glViewport** 也被 begin_frame 设成了渲染盒，
  // 视口之外的片元直接被裁掉 ⇒ 实测症状是"只有盒子中间那块是红的，四角全黑"。
@@ -2123,8 +2199,12 @@ void renderer::flush_batch_() {
                    static_cast<int>(frame_pixel_[1]));
         glDisable(GL_SCISSOR_TEST);
     }
-    gl_api::draw_elements(GL_TRIANGLES, static_cast<gl_api::int_t>(batch_index_count_),
-                          gl_api::unsigned_short, nullptr);
+    if (single_fan) {
+        gl_api::draw_arrays(GL_TRIANGLE_FAN, first_vertex < 0 ? 0 : first_vertex, 4);
+    } else {
+        gl_api::draw_elements(GL_TRIANGLES, static_cast<gl_api::int_t>(batch_index_count_),
+                              gl_api::unsigned_short, nullptr);
+    }
     if (full_frame_batch) {
         glViewport(static_cast<int>(frame_box_[0]), static_cast<int>(frame_box_[1]),
                    static_cast<int>(frame_box_[2]), static_cast<int>(frame_box_[3]));
@@ -3023,9 +3103,9 @@ void renderer::collect_triangles_(const vertex* gpu, std::size_t count,
     (void)shader_program;
 }
 
-void renderer::sort_and_emit_draws_(const band_def*) {}
+void renderer::sort_and_emit_draws_(const band_def*, std::optional<bool>*) {}
 
-void renderer::flush_batch_() {}
+void renderer::flush_batch_(gl_api::int_t) {}
 
 void renderer::capture_staged_snapshot() {}
 

@@ -1,0 +1,7 @@
+opponent,metric,side_ms,opponent_ms,noise,wins,budget_105,verdict
+Godot,p50_ms,3.94755,4.27675,1.023438112465004,6,6,lead
+Godot,p95_ms,4.64889995,5.066,1.0745279228605866,4,5,within 1.05 budget
+Godot,p99_ms,5.50824995,5.716,1.1235272459499264,2,2,undetermined
+Unity,p50_ms,4.003925,0.902075,1.0341216613719262,0,0,undetermined
+Unity,p95_ms,4.6680499,1.3802,1.1483797178802897,0,0,undetermined
+Unity,p99_ms,5.4225001,1.7274,1.310885926508928,0,0,undetermined

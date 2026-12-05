@@ -1,0 +1,17 @@
+pair,variant,run,mode,import,play_p50,play_p95,play_p99,replay_p50,replay_p95,replay_p99
+1,before,interp-1-before,interp,self,0.5834999999999999,1.18,1.817,0.5965,1.208,2.401
+1,after,interp-1-after,interp,interp-1-before,0.6214999999999999,1.138,1.552,0.5874999999999999,1.137,1.532
+2,after,interp-2-after,interp,interp-1-after,0.5745,1.034,1.37,0.62,1.234,1.582
+2,before,interp-2-before,interp,interp-2-after,0.598,1.211,1.661,0.561,1.051,1.556
+3,before,interp-3-before,interp,interp-2-before,0.6154999999999999,1.059,1.64,0.596,1.119,1.478
+3,after,interp-3-after,interp,interp-3-before,0.561,1.033,1.514,0.5785,1.052,1.357
+4,after,interp-4-after,interp,interp-3-after,0.5814999999999999,1.242,1.857,0.6,1.189,1.476
+4,before,interp-4-before,interp,interp-4-after,0.6094999999999999,1.166,2.064,0.5854999999999999,1.053,1.474
+1,before,jit-1-before,jit,interp-4-before,0.5914999999999999,1.289,1.664,0.5405,1.066,1.431
+1,after,jit-1-after,jit,jit-1-before,0.545,1.223,2.063,0.4985,0.973,1.367
+2,after,jit-2-after,jit,jit-1-after,0.676,1.176,1.564,0.572,1.08,1.554
+2,before,jit-2-before,jit,jit-2-after,0.5525,1.05,1.607,0.5525,1.142,1.709
+3,before,jit-3-before,jit,jit-2-before,0.574,1.218,2.052,0.565,1.136,1.7
+3,after,jit-3-after,jit,jit-3-before,0.558,1.044,1.491,0.5425,1.002,1.217
+4,after,jit-4-after,jit,jit-3-after,0.5745,1.073,1.339,0.585,1.218,1.723
+4,before,jit-4-before,jit,jit-4-after,0.552,1.281,1.92,0.5685,1.274,2.081

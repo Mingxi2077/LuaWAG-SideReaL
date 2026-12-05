@@ -1,0 +1,12 @@
+metric,processes_per_mode,interp_ms,jit_ms
+Lua calculate and fill positions,4,0.5089,0.0506501
+set_positions,4,0.334225,0.3321
+batch draw collection,4,0.041525,0.0407001
+after collection to next tick,4,0.123275,0.088825
+GL position buffer upload (CPU),4,0.0091,0.0083
+GL instance draw issue (CPU),4,0.0007,0.00055
+unprobed frame interval P50,6,1.04065,0.55205
+unprobed frame interval P95,6,1.3202,0.7412
+unprobed frame interval P99,6,1.5786,0.9403
+SeedGame play work P95,4,0.793,0.9365
+SeedGame replay work P95,4,0.8455,0.934

@@ -1,0 +1,25 @@
+engine,frame,tile_draws,tile_triangles,distinct_tile_textures,ordered,operation,count,observed_bytes,unknown_size
+SideReaL,1,2048,4096,8,True,"glBufferData / GL_ARRAY_BUFFER / bound in frame: background,tile",2049,196704,0
+SideReaL,1,2048,4096,8,True,"glBufferData / GL_ELEMENT_ARRAY_BUFFER / bound in frame: background,tile",2049,24588,0
+SideReaL,2,2048,4096,8,True,"glBufferData / GL_ARRAY_BUFFER / bound in frame: background,tile",2049,196704,0
+SideReaL,2,2048,4096,8,True,"glBufferData / GL_ELEMENT_ARRAY_BUFFER / bound in frame: background,tile",2049,24588,0
+SideReaL,3,2048,4096,8,True,"glBufferData / GL_ARRAY_BUFFER / bound in frame: background,tile",2049,196704,0
+SideReaL,3,2048,4096,8,True,"glBufferData / GL_ELEMENT_ARRAY_BUFFER / bound in frame: background,tile",2049,24588,0
+Unity,1,2048,4096,8,True,"mapped write (trace memcpy) / ('D3D11_BIND_CONSTANT_BUFFER',) / bound in frame: presentation,tile",2048,360448,0
+Unity,1,2048,4096,8,True,"mapped write (trace memcpy) / ('D3D11_BIND_VERTEX_BUFFER',) / bound in frame: presentation",1,1024,0
+Unity,1,2048,4096,8,True,"mapped write (trace memcpy) / ('D3D11_BIND_INDEX_BUFFER',) / bound in frame: presentation",1,512,0
+Unity,2,2048,4096,8,True,"mapped write (trace memcpy) / ('D3D11_BIND_CONSTANT_BUFFER',) / bound in frame: presentation,tile",2048,360448,0
+Unity,2,2048,4096,8,True,"mapped write (trace memcpy) / ('D3D11_BIND_VERTEX_BUFFER',) / bound in frame: presentation",1,1024,0
+Unity,2,2048,4096,8,True,"mapped write (trace memcpy) / ('D3D11_BIND_INDEX_BUFFER',) / bound in frame: presentation",1,512,0
+Unity,3,2048,4096,8,True,"mapped write (trace memcpy) / ('D3D11_BIND_CONSTANT_BUFFER',) / bound in frame: presentation,tile",2048,360448,0
+Unity,3,2048,4096,8,True,"mapped write (trace memcpy) / ('D3D11_BIND_VERTEX_BUFFER',) / bound in frame: presentation",1,512,0
+Unity,3,2048,4096,8,True,"mapped write (trace memcpy) / ('D3D11_BIND_INDEX_BUFFER',) / bound in frame: presentation",1,512,0
+Godot,1,2048,4096,8,True,glTexImage2D / texture / bound in frame: unresolved,2,19216,0
+Godot,1,2048,4096,8,True,glTexImage2D / texture / bound in frame: tile,8,384,0
+Godot,1,2048,4096,8,True,glBufferData / GL_UNIFORM_BUFFER / bound in frame: unresolved,1,16,0
+Godot,1,2048,4096,8,True,"glBufferData / GL_UNIFORM_BUFFER / bound in frame: presentation,tile",1,272,0
+Godot,1,2048,4096,8,True,mapped write (trace memcpy) / GL_ARRAY_BUFFER / bound in frame: tile,1,262144,0
+Godot,2,2048,4096,8,True,"glBufferData / GL_UNIFORM_BUFFER / bound in frame: presentation,tile",1,272,0
+Godot,2,2048,4096,8,True,mapped write (trace memcpy) / GL_ARRAY_BUFFER / bound in frame: tile,1,262144,0
+Godot,3,2048,4096,8,True,"glBufferData / GL_UNIFORM_BUFFER / bound in frame: presentation,tile",1,272,0
+Godot,3,2048,4096,8,True,mapped write (trace memcpy) / GL_ARRAY_BUFFER / bound in frame: tile,1,262144,0

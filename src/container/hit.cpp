@@ -203,18 +203,13 @@ hit_aabb hit_world_aabb(const hit_entry& h, float x, float y,
                 hy = std::sqrt(h.a * h.a * si * si + h.b * h.b * co * co);
             }
             break;
-        case hit_kind::rect:
-            if (h.a == h.b) {
- // 正方形：同上
-                hx = h.a * 0.5f;
-                hy = h.b * 0.5f;
-            } else {
-                const float co = std::cos(rot);
-                const float si = std::sin(rot);
-                hx = (std::fabs(h.a * co) + std::fabs(h.b * si)) * 0.5f;
-                hy = (std::fabs(h.a * si) + std::fabs(h.b * co)) * 0.5f;
-            }
+        case hit_kind::rect: {
+            const float co = std::cos(rot);
+            const float si = std::sin(rot);
+            hx = (std::fabs(h.a * co) + std::fabs(h.b * si)) * 0.5f;
+            hy = (std::fabs(h.a * si) + std::fabs(h.b * co)) * 0.5f;
             break;
+        }
     }
 
     return {c.x - hx, c.y - hy, c.x + hx, c.y + hy};

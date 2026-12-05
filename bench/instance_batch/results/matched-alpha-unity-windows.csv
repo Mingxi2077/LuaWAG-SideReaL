@@ -1,0 +1,7 @@
+sample,case,metric,side_ms,unity_ms,noise,wins,within_125,side_verdict,opponent_wins,faster_engine
+mono-01,overdraw,p50_ms,0.305075,0.12885,1.4353023974982861,0,0,undetermined,6,Unity
+mono-01,overdraw,p95_ms,0.60504995,2.61335,1.2495217853347502,6,6,lead,0,SideReaL
+mono-01,overdraw,p99_ms,0.89595005,2.90025,1.4799636568587013,6,6,lead,0,SideReaL
+mono-confirm-02,overdraw,p50_ms,0.323274975,0.161075,1.3413897280966767,0,0,undetermined,6,Unity
+mono-confirm-02,overdraw,p95_ms,0.79675,3.0339,1.4545060658578857,6,6,lead,0,SideReaL
+mono-confirm-02,overdraw,p99_ms,1.09509995,3.30335,2.3737438994657443,6,6,lead,0,SideReaL

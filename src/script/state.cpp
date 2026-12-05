@@ -37,6 +37,7 @@
 #include "error/error.hpp"
 #include "log/log.hpp"
 #include "script/hook.hpp"
+#include "script/reload_preflight.hpp"
 #include "platform/paths.hpp"
 #include "platform/utf8_path.hpp"
 
@@ -207,6 +208,7 @@ state::~state() {
     destroy();
 }
 
+#if defined(WAG_HAVE_LUAJIT)
 namespace {
 
 /// 交还通道的实现（E8）：把边界错误抛成一个 Lua 错误。
@@ -272,7 +274,6 @@ void raise_to_script(std::string_view message) {
 
 } // namespace
 
-#if defined(WAG_HAVE_LUAJIT)
 int call_on_lua_thread(lua_State* caller, int (*primitive)(lua_State*)) {
     if (caller == g_lua_for_raise) return primitive(caller);
     const int nargs = lua_gettop(caller);
@@ -325,13 +326,38 @@ bool state::create() {    if (L_ != nullptr) {
     lua_pushcfunction(L_, luaopen_package);   lua_call(L_, 0, 1); lua_pop(L_, 1);
     lua_pushcfunction(L_, luaopen_bit);       lua_call(L_, 0, 1); lua_pop(L_, 1);
 
- // 刻意不调用 luaopen_jit 与 luaopen_ffi（LuaJIT 的扩展库，lualib.h 里有）。
- // 不装它们，ffi 就只能在 require("ffi") 时尝试注册 —— 而那正是运行期
- // 五路封堵要挡的地方。
-
-    // Keep the reference player in interpreter mode for scalar/batch comparisons.
-    luaJIT_setmode(L_, 0, LUAJIT_MODE_ENGINE | LUAJIT_MODE_OFF);
-    log::record("script", "LuaJIT 状态已建立，执行模式为解释执行");
+    if (jit_enabled_) {
+        // luaopen_jit initializes CPU-specific flags, optimizer parameters and hot counters.
+        // Keep its control library private to startup, before loading game code.
+        lua_pushcfunction(L_, luaopen_jit);
+        lua_call(L_, 0, 0);
+        lua_getglobal(L_, "jit");
+        lua_getfield(L_, -1, "status");
+        lua_call(L_, 0, 1);
+        const bool available = lua_toboolean(L_, -1);
+        lua_pop(L_, 2);
+        lua_pushnil(L_);
+        lua_setglobal(L_, "jit");
+        lua_getglobal(L_, "package");
+        for (const char* field : {"loaded", "preload"}) {
+            lua_getfield(L_, -1, field);
+            for (const char* name : {"jit", "jit.opt", "jit.util", "jit.profile"}) {
+                lua_pushnil(L_);
+                lua_setfield(L_, -2, name);
+            }
+            lua_pop(L_, 1);
+        }
+        lua_pop(L_, 1);
+        if (!available) {
+            log::warn("script", "请求启用 JIT，当前 LuaJIT 运行库未启用编译器");
+            destroy();
+            return false;
+        }
+        log::record("script", "LuaJIT 状态已建立，执行模式为JIT");
+    } else {
+        luaJIT_setmode(L_, 0, LUAJIT_MODE_ENGINE | LUAJIT_MODE_OFF);
+        log::record("script", "LuaJIT 状态已建立，执行模式为解释执行");
+    }
     return true;
 #else
     log::record("script", "未接 LuaJIT，脚本状态未建立");
@@ -809,7 +835,8 @@ bool run_script_file(state& st, std::string_view path) {
 }
 
 bool run_script_source(state& st, std::string_view source,
-                       std::string_view chunk_name) {
+                       std::string_view chunk_name,
+                       const preflight_result& candidate) {
     if (!st.is_created()) {
         log::warn("script", "脚本状态未建立，无法执行缓存源码");
         return false;
@@ -820,13 +847,23 @@ bool run_script_source(state& st, std::string_view source,
     const std::string chunk(chunk_name);
     if (luaL_loadbuffer(L, source.data(), source.size(), chunk.c_str()) != 0) {
         capture_error(L);
+        log::record("script", log::format("缓存脚本失败的 Lua 原文", st.last_error_string()));
         log::warn("script", log::format("缓存脚本编译失败", chunk));
         lua_settop(L, top);
         return false;
     }
     wag::hand_back_scope hand_back;
-    if (lua_pcall(L, 0, 0, 0) != 0) {
+    // Pass the observed files; the bootstrap owns layer policy and ordering.
+    lua_createtable(L, static_cast<int>(candidate.sources.size()), 0);
+    int index = 1;
+    for (const auto& file : candidate.sources) {
+        lua_pushlstring(L, file.path.data(), file.path.size());
+        lua_rawseti(L, -2, index++);
+    }
+    lua_pushboolean(L, reload_root_is_case_sensitive(candidate));
+    if (lua_pcall(L, 2, 0, 0) != 0) {
         capture_error(L);
+        log::record("script", log::format("缓存脚本失败的 Lua 原文", st.last_error_string()));
         log::warn("script", log::format("缓存脚本执行失败", chunk));
         lua_settop(L, top);
         return false;
@@ -835,6 +872,7 @@ bool run_script_source(state& st, std::string_view source,
 #else
     (void)source;
     (void)chunk_name;
+    (void)candidate;
     return false;
 #endif
 }

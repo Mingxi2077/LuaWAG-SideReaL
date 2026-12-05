@@ -88,15 +88,15 @@ public:
  /// 【装入哪些库（已定，由 FFI 封死那条政策直接推出）】
  /// base / string / table / math / io / os / coroutine / package / bit
  ///
- /// 【不装入哪些】
- /// ffi —— 而 `require("ffi")` 会**报错**（不是返回 nil，见 seal）
- /// jit —— 同上
+ /// 游戏脚本不能加载 ffi 或 jit 控制库。玩家可在启动时选择编译热点 Lua 代码。
  ///
  /// 【debug 的特殊处理】
  /// 它不是"装或不装"，而是**折中**：只留 `traceback`。
  /// 理由：`getregistry` / `getupvalue` / `setmetatable` 是绕过封堵的
  /// 入口；而 `traceback` 让错误信息带上调用栈，对定位问题有用。
     bool create();
+    /// Startup policy reused when scripts are reloaded into a new Lua VM.
+    void configure_jit(bool enabled) noexcept { jit_enabled_ = enabled; }
 
  /// 关闭 Lua 状态。
  ///
@@ -199,6 +199,7 @@ public:
 private:
  /// 底层的 Lua 状态。空表示尚未建立。
     lua_State* L_ = nullptr;
+    bool jit_enabled_ = false;
 
  /// **安装根**（exe 所在目录）。由 `publish_install_root` 顺手记下。
  ///
@@ -352,7 +353,9 @@ void publish_install_root(state& st, std::string_view root);
 bool run_script_file(state& st, std::string_view path);
 
 /// 执行一段**已缓存**的源码（热重载提交用；chunk_name 带 `@`）。
+struct preflight_result;
 bool run_script_source(state& st, std::string_view source,
-                       std::string_view chunk_name);
+                       std::string_view chunk_name,
+                       const preflight_result& candidate);
 
 } // namespace wag::script

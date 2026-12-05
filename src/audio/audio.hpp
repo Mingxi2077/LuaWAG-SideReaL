@@ -36,19 +36,17 @@ namespace wag::audio {
 
 /// 一段解码后的 PCM。**固定格式**：44100 Hz / 2 声道 / s16。
 ///
-/// 【为什么固定】第一版不做重采样。素材不是这个格式 ⇒ 加载时 L3
-///   （明确报错，不静默改格式）。设备格式不同由 SDL 自己转换。
+/// load 严格校验源格式；import_wav 在登记前一次性转成此格式。
 struct pcm {
     std::vector<std::int16_t> samples;   ///< 交错：L,R,L,R…
     std::uint32_t frames = 0;            ///< 采样帧数
     std::uint32_t channels = 0;          ///< 恒为 2
     std::uint32_t rate = 0;              ///< 恒为 44100
-    std::uint32_t gen = 0;               ///< 代数（同名覆盖 +1）
+    std::uint32_t gen = 0;               ///< 代数（登记失效或槽位复用时递增）
     std::string name;
 
-    /// 【为什么需要引用计数】音频线程正在播一段采样时，主线程可能 `unload`。
-    ///   立刻释放 ⇒ 音频线程读已释放内存。⇒ 音频线程接管时 +1、结束时 −1；
-    ///   主线程只在 refs == 0 时真正释放（否则挂到 retired_，pump 时再判）。
+    /// 待发 play 取得一份持有，发送与 voice 接管只转移；丢弃或结束时归还。
+    /// 主线程仅在未登记且 acquire 读到 refs == 0 后释放或复用样本。
     std::atomic<int> refs{0};
 };
 
@@ -81,7 +79,10 @@ public:
     /// 失败 ⇒ `fail_boundary`（L3，与图片同族）。
     std::uint64_t load(const char* name, const char* path);
 
-    /// 卸载（幂等）。名字立刻从查找表移除；采样在没人播时才真正释放。
+    /// 导入解码为 s16 的 WAV：48 kHz 单声道或 44.1 kHz 双声道。返回普通 PCM 句柄。
+    std::uint64_t import_wav(const char* name, const char* path);
+
+    /// 卸载（幂等）。名字立刻从查找表移除；采样在没有命令或 voice 持有时释放。
     void unload(const char* name);
 
     [[nodiscard]] bool lookup(const char* name, std::uint64_t& out) const;
@@ -153,6 +154,8 @@ public:
     void pump();
 
 private:
+    std::uint64_t load_(const char* name, const char* path, bool wav_import);
+
     // ---- 命令（POD；跨线程只准传这种）----
     enum class cmd_kind : std::uint8_t {
         play = 0,       ///< id, pcm*, vol, pan, loop, music, loop_*, start_frame
@@ -225,7 +228,7 @@ private:
     ///
     /// 【为什么拆成两条解码路径】WAV 与 OGG 只在"怎么得到 PCM"上不同；
     ///   之后的登记、句柄、代数、引用计数**完全共用**。
-    static bool decode_wav(const char* path, std::vector<std::int16_t>& samples,
+    static bool decode_wav(const char* path, bool wav_import, std::vector<std::int16_t>& samples,
                            int& channels, int& rate, std::string& error);
     static bool decode_ogg(const char* path, std::vector<std::int16_t>& samples,
                            int& channels, int& rate, std::string& error);
@@ -234,7 +237,7 @@ private:
     void apply_(const command& c);
     /// 音频线程：渲染 `bytes` 字节的 PCM 到 `out`。
     void render_(std::int16_t* out, int bytes);
-    /// 音频线程：结束一个 voice（释放引用 + 回执）。
+    /// 结束一个 voice（释放引用 + 回执）；关停同步后也可由主线程调用。
     void finish_(voice_slot& v);
 
     // ---- 主线程状态 ----

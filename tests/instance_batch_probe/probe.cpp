@@ -40,6 +40,17 @@ int finish(lua_State* L) {
     return 1;
 }
 
+int blend_enabled(lua_State* L) {
+    if (lua_gettop(L)) {
+        luaL_checktype(L, 1, LUA_TBOOLEAN);
+        if (lua_toboolean(L, 1)) glEnable(GL_BLEND);
+        else glDisable(GL_BLEND);
+    }
+    lua_pushboolean(L, glIsEnabled(GL_BLEND) == GL_TRUE);
+    check_gl(L, "read blend enable");
+    return 1;
+}
+
 int crop_rgb(lua_State* L) {
     // load_from_snapshot leaves the cropped texture bound until the next draw.
     const bool return_pixels = lua_toboolean(L, 3);
@@ -65,7 +76,11 @@ int crop_rgb(lua_State* L) {
 }
 } // namespace
 
-extern "C" __declspec(dllexport) int luaopen_instance_batch_probe(lua_State* L) {
+extern "C"
+#ifdef _WIN32
+__declspec(dllexport)
+#endif
+int luaopen_instance_batch_probe(lua_State* L) {
     if (!SDL_GL_GetCurrentContext()) return luaL_error(L, "no current player GL context");
     gen_queries = reinterpret_cast<PFNGLGENQUERIESPROC>(SDL_GL_GetProcAddress("glGenQueries"));
     begin_query = reinterpret_cast<PFNGLBEGINQUERYPROC>(SDL_GL_GetProcAddress("glBeginQuery"));
@@ -77,5 +92,6 @@ extern "C" __declspec(dllexport) int luaopen_instance_batch_probe(lua_State* L) 
     lua_pushcfunction(L, begin);
     lua_pushcfunction(L, finish);
     lua_pushcfunction(L, crop_rgb);
-    return 3;
+    lua_pushcfunction(L, blend_enabled);
+    return 4;
 }

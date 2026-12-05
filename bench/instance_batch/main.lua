@@ -3,8 +3,9 @@ local now = assert(package.loadlib(project .. "duel_clock.dll", "luaopen_duel_cl
 local n = assert(tonumber(os.getenv("DUEL_N")))
 local route = os.getenv("SIDEREAL_ROUTE")
 local counted = route == "batch-count"
+local packed = route == "batch-f32"
 assert(n == 4096 or n == 32768)
-assert(route == "batch" or route == "image" or route == "batch-strict" or counted)
+assert(route == "batch" or route == "image" or route == "batch-strict" or counted or packed)
 local out = assert(os.getenv("DUEL_OUT"))
 local verify = os.getenv("DUEL_VERIFY") == "1"
 local trace = os.getenv("SIDEREAL_TRACE") == "1"
@@ -16,6 +17,7 @@ local frame, last_drawn = -1, -1
 local previous, start_ticks, end_ticks
 local draw = wag.draw.draw_image
 local rows = math.ceil(n / 160)
+local submit_packed
 
 function GameInit()
     wag.space.set_window_size(640, 360)
@@ -28,12 +30,16 @@ function GameInit()
     white = wag.image.load_from_file("bench-white", project .. "white.bmp")
     if route ~= "image" then
         batch = wag.draw.new_instance_batch(white, n, 2, 2)
-        for j = 1, n * 2 do xy[j] = 0 end
+        if packed then
+            submit_packed = dofile(project.."packed_positions.lua")(project, n)
+        else
+            for j = 1, n * 2 do xy[j] = 0 end
+        end
         if counted then
             -- An older binding can silently ignore the extra argument on an exact-size table.
             batch:set_positions(1, {0, 0, false, false}, 1)
         end
-        if counted or route == "batch-strict" then
+        if counted or packed or route == "batch-strict" then
             local f = assert(io.open(out .. "/route.csv", "wb"))
             assert(f:write(("route,count\n%s,%d\n"):format(route, n)))
             assert(f:close())
@@ -69,6 +75,12 @@ function MainRenderFunc()
     if frame < 0 then return end
     local tick = verify and 23 or frame
     draw(black, -1, 0, 0, 360, 640, 360)
+    if packed then
+        submit_packed(batch, tick)
+        batch:draw(0, 0)
+        last_drawn = frame
+        return
+    end
     local offset = 0
     for row = 0, rows - 1 do
         local first = 160 * row

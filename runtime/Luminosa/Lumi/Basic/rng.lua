@@ -116,7 +116,7 @@ function Stream:Chance(p)
     if type(p) ~= "number" then
         fail3("lumi.rng:Chance 的 p", type(p), "一个 0~1 之间的数")
     end
-    if p < 0 or p > 1 then
+    if not (p >= 0 and p <= 1) then
         fail3("lumi.rng:Chance 的 p", string.format("%g", p),
               "0~1 之间（是不是把 30% 写成了 30？）")
     end
@@ -168,7 +168,7 @@ function Stream:Range(a, b)
         fail3("lumi.rng:Range 的区间", tostring(a) .. "," .. tostring(b),
               "两个数 a, b（a <= b）")
     end
-    if a > b then
+    if not (a <= b) then
         fail3("lumi.rng:Range 的区间", string.format("a=%g b=%g", a, b), "a <= b")
     end
     return a + wag.rng.float(self.h) * (b - a)

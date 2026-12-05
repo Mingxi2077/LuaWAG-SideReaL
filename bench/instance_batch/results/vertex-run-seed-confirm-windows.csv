@@ -1,0 +1,13 @@
+pair,arm,run,mode,import,play_p50,play_p95,play_p99,replay_p50,replay_p95,replay_p99
+1,packed,interp-1-packed,interp,self,0.464,0.816,1.919,0.4945,0.965,1.775
+1,baseline,interp-1-baseline,interp,self,0.4665,0.929,1.945,0.4705,0.849,2.015
+2,baseline,interp-2-baseline,interp,self,0.4705,0.865,1.975,0.472,0.851,1.425
+2,packed,interp-2-packed,interp,self,0.4625,0.871,1.928,0.48,0.867,1.2
+3,packed,interp-3-packed,interp,self,0.451,0.764,1.131,0.4775,0.946,1.587
+3,baseline,interp-3-baseline,interp,self,0.4715,0.852,1.425,0.469,0.858,1.683
+4,baseline,interp-4-baseline,interp,self,0.4605,0.793,1.804,0.471,0.873,1.81
+4,packed,interp-4-packed,interp,self,0.4595,0.882,1.669,0.557,1.002,2.759
+5,packed,interp-5-packed,interp,self,0.46,0.901,1.459,0.469,0.859,1.187
+5,baseline,interp-5-baseline,interp,self,0.4775,0.887,3.665,0.4675,0.952,2.047
+6,baseline,interp-6-baseline,interp,self,0.469,0.839,1.196,0.4725,0.834,1.363
+6,packed,interp-6-packed,interp,self,0.483,0.799,1.265,0.481,0.928,1.891

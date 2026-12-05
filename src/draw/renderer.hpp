@@ -56,6 +56,9 @@ enum class render_stage : std::uint8_t;
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+
+namespace wag::time { class frame_pipeline; }
 
 namespace wag::draw {
 
@@ -1235,6 +1238,10 @@ public:
     void draw_frozen_snapshot();
 
 private:
+    friend class wag::time::frame_pipeline;
+    void end_frame_(std::optional<bool>* blend_for_present);
+    void present_frame_(std::optional<bool> blend_before_flush);
+    [[nodiscard]] bool can_present_() const noexcept;
  // -------------------------------------------------------------------------
  // 四顶点提交的**唯一实现**（draw_image / draw_quad 共用）
  // -------------------------------------------------------------------------
@@ -1802,7 +1809,8 @@ private:
  /// 【排序键（从高到低）】
  /// 同段按 stage、layer、z 升序，完全相同时按调用顺序。
  /// 同键容器保留本次 emit 的池/槽遍历顺序，实例保留本次提交区间的位置顺序。
-    void sort_and_emit_draws_(const band_def* mask_band = nullptr);
+    void sort_and_emit_draws_(const band_def* mask_band = nullptr,
+                              std::optional<bool>* blend_for_present = nullptr);
 
  /// **flush**：把批缓冲里攒的图元一次性提交（设状态 → 上传 VBO/IBO → draw）。
  ///
@@ -1810,7 +1818,7 @@ private:
  /// 也是 flush 三触发（装不下 / 状态变化 / 帧末）的共同落点。
  /// 【前置条件】缓冲内容全部校验合格（入批前已保证 ⇒ 无失败路径）。
  /// 【空缓冲】直接返回（不计 flush 次数 —— 没有发生提交）。
-    void flush_batch_();
+    void flush_batch_(gl_api::int_t first_vertex = -1);
 
  // -------------------------------------------------------------------------
  // 批重的持有方式 —— 【2026 定案：形态乙（成员批缓冲）】

@@ -231,6 +231,7 @@ void frame_pipeline::run_one_frame(engine& eng) {
     stage_main_logic(eng);
     WAG_SEAM_EXIT(main_logic);
 
+    std::optional<bool> blend_before_flush;
  // 阶段 7~10 属于渲染管线。
     if (!fs.pipeline_asleep) {
         WAG_SEAM_ENTER(render_begin);
@@ -253,7 +254,7 @@ void frame_pipeline::run_one_frame(engine& eng) {
  // 【接缝】end_frame 不是阶段，是阶段 9 之后的帧末 flush ⇒ 用 MARK，不新增阶段。
  // 把它塞进 12 阶段会污染"阶段 = 规格"这条（见 run_one_frame 顶部注释）。
         WAG_SEAM_MARK(0xE0F0u); // "end_frame 的 flush 即将发生"
-        eng.renderer().end_frame();
+        eng.renderer().end_frame_(&blend_before_flush);
 
  // 快照也在渲染管线内，但**不属于** 12 阶段里可跳过的那一段：
  // 它是阶段 10，仍在 if 内（休眠时跳过是规格）。
@@ -282,7 +283,7 @@ void frame_pipeline::run_one_frame(engine& eng) {
         }
 #endif
         WAG_SEAM_ENTER(present);
-        stage_present(eng);
+        stage_present(eng, blend_before_flush);
         WAG_SEAM_EXIT(present);
     }
 
@@ -501,6 +502,9 @@ void frame_pipeline::run_one_frame(engine& eng) {
 // =============================================================================
 
 void frame_pipeline::stage_frame_begin(engine& eng) {
+    // 阶段 3 的焦点钩子先于本轮采样，不能借用上轮事件批次。
+    fs.events = nullptr;
+
  // 本阶段做五件事，顺序如下。
  //
  // 【为什么五件事都在这里】
@@ -1076,7 +1080,7 @@ void frame_pipeline::stage_state_apply(engine& eng) {
 // 阶段 12：呈现
 // =============================================================================
 
-void frame_pipeline::stage_present(engine& eng) {
+void frame_pipeline::stage_present(engine& eng, std::optional<bool> blend_before_flush) {
  // 【必须在最后】
  // 它是唯一把结果送出去的阶段。任何在它之后做的事都没机会被看到。
  //
@@ -1085,7 +1089,7 @@ void frame_pipeline::stage_present(engine& eng) {
  // 探针采样的是 staged 快照，而快照在阶段 10 拍摄。若探针在拍摄**之前**画，
  // 快照就会包含探针自己的输出 ⇒ 下一帧再采样它 ⇒ **正反馈**，几帧内烂成噪声。
  // ⇒ 放到快照之后：快照永远是"干净的场景"，探针只是最后覆盖上去的一层。
-    eng.renderer().present_frame();
+    eng.renderer().present_frame_(blend_before_flush);
     if (eng.renderer().snapshot_requested()) {
         eng.renderer().capture_staged_snapshot();
         eng.renderer().clear_snapshot_request();

@@ -1,17 +1,22 @@
 #include "script/reload_preflight.hpp"
 
+#if defined(WAG_HAVE_LUAJIT)
 #include "script/state.hpp"
 #include "platform/utf8_path.hpp"
 
 #include <lua.hpp>
 
 #include <algorithm>
+#include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <system_error>
+#endif
 
 namespace wag::script {
+#if defined(WAG_HAVE_LUAJIT)
 namespace {
 
 namespace fs = std::filesystem;
@@ -20,52 +25,154 @@ void add_error(preflight_result& out, std::string path, std::string message) {
     out.errors.push_back(reload_error{std::move(path), std::move(message)});
 }
 
-constexpr char kModuleCacheKey[] = "wag.reload.module_cache";
+#ifdef _WIN32
+std::string windows_fold(std::wstring text) {
+    const int len = static_cast<int>(text.size());
+    const int size = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE,
+                                   text.data(), len, nullptr, 0, nullptr, nullptr, 0);
+    if (size > 0) {
+        std::wstring upper(size, L'\0');
+        if (LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE,
+                          text.data(), len, upper.data(), size, nullptr, nullptr, 0)) {
+            return wag::paths::narrow_utf8(upper);
+        }
+    }
+    return wag::paths::narrow_utf8(text);
+}
+#endif
 
-std::string path_to_module(std::string rel) {
-    if (rel.size() >= 4 && rel.compare(rel.size() - 4, 4, ".lua") == 0) {
-        rel.resize(rel.size() - 4);
+bool lua_source_extension(const fs::path& path) {
+#ifdef _WIN32
+    return windows_fold(path.extension().wstring()) == ".LUA";
+#else
+    return path.extension() == ".lua";
+#endif
+}
+
+bool record_directory_mode(preflight_result& out, const fs::path& directory,
+                           std::set<std::string, std::less<>>& modes,
+                           std::string_view key, const std::string& display) {
+#ifdef _WIN32
+    const auto handle = CreateFileW(directory.c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        add_error(out, display, std::system_category().message(static_cast<int>(GetLastError())));
+        return false;
     }
-    if (rel.size() >= 5 && rel.compare(rel.size() - 5, 5, "/init") == 0) {
-        rel.resize(rel.size() - 5);
+    // The Win32 structure is a single ULONG; older SDK targets omit its typedef.
+    ULONG flags = 0;
+    const bool queried = GetFileInformationByHandleEx(
+        handle, FileCaseSensitiveInfo, &flags, sizeof(flags)) != 0;
+    const auto error = queried ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(handle);
+    if (queried && (flags & FILE_CS_FLAG_CASE_SENSITIVE_DIR)) {
+        modes.emplace(key);
+    } else if (!queried && error != ERROR_INVALID_PARAMETER &&
+               error != ERROR_NOT_SUPPORTED && error != ERROR_INVALID_FUNCTION) {
+        add_error(out, display, std::system_category().message(static_cast<int>(error)));
+        return false;
     }
-    std::replace(rel.begin(), rel.end(), '/', '.');
-    return rel;
+#else
+    (void)out;
+    (void)directory;
+    (void)modes;
+    (void)key;
+    (void)display;
+#endif
+    return true;
+}
+
+template<class CaseSensitive>
+std::string file_key(const fs::path& path, CaseSensitive is_case_sensitive) {
+#ifdef _WIN32
+    std::string result = path.has_root_path() ? windows_fold(path.root_path().generic_wstring()) : "";
+    for (const auto& component : path.relative_path()) {
+        std::wstring name = component.wstring();
+        if (name.empty()) continue;
+        const auto part = is_case_sensitive(result)
+            ? wag::paths::narrow_utf8(name) : windows_fold(std::move(name));
+        if (!result.empty() && result.back() != '/') result.push_back('/');
+        result += part;
+    }
+    return result;
+#else
+    (void)is_case_sensitive;
+    return path.generic_string();
+#endif
+}
+
+bool is_exact(lua_State* L, int modes, const std::string& parent) {
+    lua_getfield(L, modes, parent.c_str());
+    const bool exact = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    return exact;
+}
+
+// Only the engine's two built-in Luminosa templates belong to this capture.
+int load_candidate(lua_State* L, std::string_view pattern, const char* filename) {
+    const std::string_view root(lua_tostring(L, lua_upvalueindex(3)));
+    if (pattern.starts_with(root)) {
+        const auto tail = pattern.substr(root.size());
+        if (tail == "?.lua" || tail == "?/init.lua") {
+            const auto relative = wag::paths::path_from_utf8(filename + root.size());
+            const auto key = file_key(relative, [L](const auto& parent) {
+                return is_exact(L, lua_upvalueindex(4), parent);
+            });
+            lua_getfield(L, lua_upvalueindex(2), key.c_str());
+            if (lua_isnil(L, -1)) {
+                lua_pop(L, 1);
+                return -1;
+            }
+            lua_rawgeti(L, -1, 1);
+            lua_rawgeti(L, -2, 2);
+            size_t size = 0;
+            const char* bytes = lua_tolstring(L, -2, &size);
+            return luaL_loadbuffer(L, bytes, size, lua_tostring(L, -1));
+        }
+    }
+    auto* file = std::fopen(filename, "r");
+    if (!file) return -1;
+    std::fclose(file);
+    return luaL_loadfile(L, filename);
 }
 
 int cached_module_searcher(lua_State* L) {
-    const char* const name = luaL_checkstring(L, 1);
-
-    lua_getfield(L, LUA_REGISTRYINDEX, kModuleCacheKey);
-    if (!lua_istable(L, -1)) {
-        lua_pop(L, 1);
-        return 0;
+    const char* name = luaL_checkstring(L, 1);
+    lua_getfield(L, lua_upvalueindex(1), "path");
+    const char* path = lua_tostring(L, -1);
+    if (!path) return luaL_error(L, "'package.path' must be a string");
+    const char* module_path = luaL_gsub(L, name, ".", LUA_DIRSEP);
+    luaL_Buffer misses;
+    luaL_buffinit(L, &misses);
+    while (*path) {
+        if (*path == *LUA_PATHSEP) {
+            ++path;
+            continue;
+        }
+        const char* end = std::strchr(path, *LUA_PATHSEP);
+        if (!end) end = path + std::strlen(path);
+        const int top = lua_gettop(L);
+        lua_pushlstring(L, path, static_cast<size_t>(end - path));
+        const char* filename = luaL_gsub(L, lua_tostring(L, -1), LUA_PATH_MARK, module_path);
+        const int status = load_candidate(L, std::string_view(path, end - path), filename);
+        if (status == 0) return 1;
+        if (status > 0) {
+            return luaL_error(L, "error loading module '%s' from file '%s':\n\t%s",
+                              name, filename, lua_tostring(L, -1));
+        }
+        lua_pushfstring(L, "\n\tno file '%s'", filename);
+        lua_replace(L, top + 1);
+        lua_settop(L, top + 1);
+        luaL_addvalue(&misses);
+        path = end;
     }
-    lua_getfield(L, -1, name);
-    if (!lua_istable(L, -1)) {
-        lua_pop(L, 2);
-        return 0;
-    }
-
-    lua_getfield(L, -1, "source");
-    lua_getfield(L, -2, "path");
-    const char* const path = lua_tostring(L, -1);
-    size_t size = 0;
-    const char* const source = lua_tolstring(L, -2, &size);
-    if (source == nullptr || path == nullptr) {
-        lua_pop(L, 4);
-        return 0;
-    }
-
-    const std::string chunk = "@" + std::string(path);
-    if (luaL_loadbuffer(L, source, size, chunk.c_str()) != 0) {
-        // 返回错误对象，让 require 报出真实原因。
-        return 1;
-    }
+    luaL_pushresult(&misses);
     return 1;
 }
 
 } // namespace
+#endif
 
 bool parse_reload_scope(std::string_view text, reload_scope& out) noexcept {
     if (text == "scripts") {
@@ -75,6 +182,7 @@ bool parse_reload_scope(std::string_view text, reload_scope& out) noexcept {
     return false;
 }
 
+#if defined(WAG_HAVE_LUAJIT)
 preflight_result preflight_scripts(state& script_state,
                                    const std::string& install_root) {
     preflight_result out;
@@ -88,6 +196,8 @@ preflight_result preflight_scripts(state& script_state,
                       wag::paths::utf8_from_path(base));
         return out;
     }
+
+    if (!record_directory_mode(out, base, out.case_sensitive_dirs, "", "Luminosa")) return out;
 
     std::vector<std::pair<std::string, fs::path>> files;
 
@@ -112,10 +222,21 @@ preflight_result preflight_scripts(state& script_state,
             }
             continue;
         }
+        if (entry.is_directory(ec)) {
+#ifdef _WIN32
+            const auto rel = entry.path().lexically_relative(base);
+            const auto key = file_key(rel, [&out](const auto& parent) {
+                return out.case_sensitive_dirs.contains(parent);
+            });
+            if (!record_directory_mode(out, entry.path(), out.case_sensitive_dirs, key,
+                                       wag::paths::utf8_from_path(rel))) return out;
+#endif
+            continue;
+        }
         if (!entry.is_regular_file(ec)) {
             continue;
         }
-        if (entry.path().extension() != ".lua") {
+        if (!lua_source_extension(entry.path())) {
             continue;
         }
 
@@ -134,7 +255,12 @@ preflight_result preflight_scripts(state& script_state,
     std::sort(files.begin(), files.end(),
               [](const auto& a, const auto& b) { return a.first < b.first; });
 
-    bool has_bootstrap = false;
+    const auto source_key = [&out](const fs::path& path) {
+        return file_key(path, [&out](const auto& parent) {
+            return out.case_sensitive_dirs.contains(parent);
+        });
+    };
+    const auto bootstrap_key = source_key(fs::path("WagLib/init.lua"));
     lua_State* const L = script_state.raw();
     if (L == nullptr) {
         add_error(out, "Luminosa", "Lua 状态未建立，无法预检");
@@ -142,8 +268,8 @@ preflight_result preflight_scripts(state& script_state,
     }
 
     for (const auto& [rel, full] : files) {
-        if (rel == "WagLib/init.lua") {
-            has_bootstrap = true;
+        if (source_key(wag::paths::path_from_utf8(rel)) == bootstrap_key) {
+            out.bootstrap_path = rel;
         }
 
         std::ifstream in(full, std::ios::binary);
@@ -180,7 +306,7 @@ preflight_result preflight_scripts(state& script_state,
         lua_settop(L, top);
     }
 
-    if (!has_bootstrap) {
+    if (out.bootstrap_path.empty()) {
         add_error(out, "WagLib/init.lua", "引导脚本缺失");
     }
 
@@ -189,62 +315,52 @@ preflight_result preflight_scripts(state& script_state,
 }
 
 void install_cached_modules(state& script_state,
-                            const std::vector<reload_source>& sources) {
-    lua_State* const L = script_state.raw();
-    if (L == nullptr) {
-        return;
-    }
-
-    lua_newtable(L);
-    for (const reload_source& s : sources) {
-        std::string full = s.path;
-        if (full.size() >= 4 &&
-            full.compare(full.size() - 4, 4, ".lua") == 0) {
-            full.resize(full.size() - 4);
-        }
-        std::replace(full.begin(), full.end(), '/', '.');
-
-        const std::string init = path_to_module(s.path);
-        const std::string names[2] = {full, init};
-        for (const std::string& name : names) {
-            if (name.empty()) {
-                continue;
-            }
-            lua_newtable(L);
-            lua_pushlstring(L, s.source.data(), s.source.size());
-            lua_setfield(L, -2, "source");
-            lua_pushlstring(L, s.path.data(), s.path.size());
-            lua_setfield(L, -2, "path");
-            lua_setfield(L, -2, name.c_str());
-        }
-    }
-    lua_setfield(L, LUA_REGISTRYINDEX, kModuleCacheKey);
-
-    // 把 C 搜索器插到 package.loaders / package.searchers 的最前面。
+                            const preflight_result& candidate, const std::string& managed_dir) {
+    lua_State* L = script_state.raw();
     lua_getglobal(L, "package");
-    if (!lua_istable(L, -1)) {
-        lua_pop(L, 1);
-        return;
-    }
     lua_getfield(L, -1, "loaders");
-    if (!lua_istable(L, -1)) {
-        lua_pop(L, 1);
-        lua_getfield(L, -1, "searchers");
+    lua_pushvalue(L, -2);
+    lua_newtable(L);
+    for (const auto& s : candidate.sources) {
+        const auto key = file_key(wag::paths::path_from_utf8(s.path), [&candidate](const auto& parent) {
+            return candidate.case_sensitive_dirs.contains(parent);
+        });
+        const std::string chunk = "@Luminosa/" + s.path;
+        lua_createtable(L, 2, 0);
+        lua_pushlstring(L, s.source.data(), s.source.size());
+        lua_rawseti(L, -2, 1);
+        lua_pushlstring(L, chunk.data(), chunk.size());
+        lua_rawseti(L, -2, 2);
+        lua_setfield(L, -2, key.c_str());
     }
-    if (!lua_istable(L, -1)) {
-        lua_pop(L, 2);
-        return;
+    const auto prefix = managed_dir + "/";
+    lua_pushlstring(L, prefix.data(), prefix.size());
+    lua_newtable(L);
+    for (const auto& dir : candidate.case_sensitive_dirs) {
+        lua_pushboolean(L, 1);
+        lua_setfield(L, -2, dir.c_str());
     }
-
-    const int n = static_cast<int>(lua_objlen(L, -1));
-    for (int i = n; i >= 1; --i) {
-        lua_rawgeti(L, -1, i);
-        lua_rawseti(L, -2, i + 1);
-    }
-    lua_pushcfunction(L, cached_module_searcher);
-    lua_rawseti(L, -2, 1);
-
+    lua_pushcclosure(L, cached_module_searcher, 4);
+    lua_rawseti(L, -2, 2);  // Standard Lua file searcher; preload stays first.
     lua_pop(L, 2);
+}
+#else
+preflight_result preflight_scripts(state&, const std::string&) {
+    preflight_result out;
+    out.errors.push_back({"Luminosa", "无 LuaJIT 构建，无法预检脚本"});
+    return out;
+}
+
+void install_cached_modules(state&, const preflight_result&, const std::string&) {}
+#endif
+
+bool reload_root_is_case_sensitive(const preflight_result& candidate) {
+#ifdef _WIN32
+    return candidate.case_sensitive_dirs.contains("");
+#else
+    (void)candidate;
+    return true;
+#endif
 }
 
 } // namespace wag::script

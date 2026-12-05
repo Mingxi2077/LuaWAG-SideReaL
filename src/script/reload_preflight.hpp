@@ -11,6 +11,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -41,6 +42,8 @@ struct preflight_result {
     std::size_t checked = 0;
     std::vector<reload_error> errors;
     std::vector<reload_source> sources;
+    std::string bootstrap_path;
+    std::set<std::string, std::less<>> case_sensitive_dirs;
 };
 
 /// 预检 `<install_root>/Luminosa` 下的全部 .lua。
@@ -56,12 +59,11 @@ preflight_result preflight_scripts(state& script_state,
 
 /// 把预检缓存安装成新 Lua 状态的模块搜索器（提交用）。
 ///
-/// 在 package.loaders / package.searchers 之前插入一个 C 搜索器：
-/// · 模块名命中缓存 ⇒ 用缓存源码 luaL_loadbuffer 编译并返回；
-/// · 未命中 ⇒ 返回 nil，继续走原有 package.path。
-///
+/// 引擎前置的两个文件模板使用预检字节，其他模板继续走普通文件搜索。
 /// 必须在 initialize_script_runtime 之后、执行引导脚本之前调用。
 void install_cached_modules(state& script_state,
-                            const std::vector<reload_source>& sources);
+                            const preflight_result& candidate, const std::string& managed_dir);
+
+bool reload_root_is_case_sensitive(const preflight_result& candidate);
 
 } // namespace wag::script

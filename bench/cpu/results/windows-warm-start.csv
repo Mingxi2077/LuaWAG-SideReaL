@@ -1,0 +1,9 @@
+mode,metric,side,sunder,noise,within_110,coverage
+default,first_correct_ms,952.4918,985.25455,1.2464196751196042,1,"[10, 10, 6]"
+default,first_correct_ws_bytes,141352960.0,140693504.0,1.0351930814966068,6,"[10, 10, 6]"
+default,steady_confirmed_median_ws_bytes,142237696.0,151681024.0,1.0758996854347638,6,"[10, 10, 6]"
+default,lifetime_peak_ws_bytes,144207872.0,151744512.0,1.0614644422934578,6,"[10, 10, 6]"
+jit,first_correct_ms,966.1769999999999,1008.2227,1.3554232328084106,0,"[10, 10, 6]"
+jit,first_correct_ws_bytes,141944832.0,141207552.0,1.0050264472953623,6,"[10, 10, 6]"
+jit,steady_confirmed_median_ws_bytes,153063424.0,151914496.0,1.006556848413189,6,"[10, 10, 6]"
+jit,lifetime_peak_ws_bytes,153096192.0,152004608.0,1.0065824825362708,6,"[10, 10, 6]"

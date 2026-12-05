@@ -34,6 +34,26 @@ function wag.draw.new_instance_batch(image, count, width, height)
     assert(mode ~= "image" and image == "bench-white" and count == n and width == 2 and height == 2)
     local b = {}
     local previous_xy
+    function b:set_positions_f32(first, bytes, active)
+        assert(mode == "batch-f32" and first == 1 and active == n and #bytes == 8*n)
+        local function number_at(at)
+            local a,b,c,d = bytes:byte(at,at+3)
+            local bits = a + 256*b + 65536*c + 16777216*d
+            local exponent = math.floor(bits/8388608)%256
+            assert(exponent ~= 255)
+            local fraction = bits%8388608
+            local v = exponent == 0 and math.ldexp(fraction,-149)
+                or math.ldexp(8388608+fraction,exponent-150)
+            return bits >= 2147483648 and -v or v
+        end
+        if not timing then
+            for i=1,n do
+                local at=1+(i-1)*8
+                position(i,number_at(at),number_at(at+4))
+            end
+        end
+        seen, updates = n, updates+1
+    end
     function b:set_positions(first, xy, ...)
         local argc, active = select("#", ...), ...
         if tick == nil then

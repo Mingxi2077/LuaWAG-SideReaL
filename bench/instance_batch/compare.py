@@ -1,8 +1,10 @@
-"""Compare 4K/32K moving sprites on Windows. 'check' only uses Lua and saved data.
+"""Compare 4K/32K moving sprites on Windows. 'check' uses Lua and saved data.
 'run' needs an exclusive desktop. It keeps per-process CSVs under build/instance-batch.
 The default Godot is the original release MultiMesh. To compare the archived textured
 MultiMesh, pass its GodotDuel.exe via --godot. Both SideReaL paths use the same EXE.
 Use --suite prefix to compare strict and explicit-count batches against the same Godot.
+The packed suite builds an optional uint32 producer. Its frame times include recomputing
+all sprite positions, packing a little-endian binary32 XY string and submitting it.
 """
 import argparse
 import csv
@@ -32,7 +34,8 @@ OBSERVER = DUEL / "harness.py"
 TRACE_TOOL = ARCHIVE / "container-instance-trial/checks/run/trace-tools/apitrace-14.0-win64/bin/apitrace.exe"
 LUA = ROOT.parent / "LuaWAG-main/build/stage1-frame-trace/tools/ucrt64/bin/luajit.exe"
 COUNTS = (4096, 32768)
-SUITES = {"image": ("image", "batch", "godot"), "prefix": ("batch-strict", "batch-count", "godot")}
+SUITES = {"image": ("image", "batch", "godot"), "prefix": ("batch-strict", "batch-count", "godot"),
+          "packed": ("batch-count", "batch-f32", "godot")}
 ORDERS = ((0, 1, 2), (2, 1, 0), (1, 2, 0), (0, 2, 1), (2, 0, 1), (1, 0, 2))
 GODOT_ARGS = ["--rendering-method", "gl_compatibility", "--rendering-driver", "opengl3",
               "--audio-driver", "Dummy"]
@@ -76,11 +79,30 @@ def inputs(engine, godot):
             raise FileNotFoundError(path)
 
 
+def packed_producer(engine, project):
+    # Reuse the CPU fixture's Lua ABI and Release toolchain to build the optional producer.
+    previous = sys.path.copy()
+    sys.path.insert(0, str(ROOT / "bench/cpu"))
+    try:
+        from compare_players import build_u32_module
+        build_u32_module(engine.parent, project.resolve())
+    finally:
+        sys.path[:] = previous
+    shutil.copy2(HERE / "packed_positions.lua", project)
+
+
 def check(engine, godot, suite):
     inputs(engine, godot)
     history = ARCHIVE / "duel-1130/extra/results/slot01/frames"
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         out = Path(tmp)
+        luminosa = ASSETS.parent
+        if suite == "packed":
+            luminosa = out / "Luminosa"
+            project = luminosa / "Project"
+            project.mkdir(parents=True)
+            shutil.copy2(ASSETS / "duel_clock.dll", project)
+            packed_producer(engine, project)
         for n, label in zip(COUNTS, ("4k", "32k")):
             archive_dir = history / "intervals" / f"r1-{label}-Godot"
             times = metrics(archive_dir / "frames.csv")
@@ -90,7 +112,7 @@ def check(engine, godot, suite):
             for route in SUITES[suite][:2]:
                 env = environment(out)
                 env.update(DUEL_OUT=str(out), DUEL_N=str(n), SIDEREAL_ROUTE=route, SIDEREAL_TRACE="1")
-                subprocess.run([LUA, HERE / "check.lua", HERE / "main.lua", ASSETS.parent],
+                subprocess.run([LUA, HERE / "check.lua", HERE / "main.lua", luminosa],
                                env=env, cwd=out, check=True)
                 check_route(out, route, n)
             print(f"offline {n}: both Lua submission paths, all IDs, all three phases; archived CSV OK")
@@ -100,7 +122,7 @@ def check(engine, godot, suite):
         env = dict(environment(out), DUEL_OUT=str(out), DUEL_N="4096", SIDEREAL_ROUTE=SUITES[suite][1],
                    DUEL_QPC_HZ="10000000", DUEL_START_GATE=str(out / "focus-ready"))
         (out / "focus-ready").touch()
-        subprocess.run([LUA, HERE / "check.lua", HERE / "main.lua", ASSETS.parent, "timing"], env=env, cwd=out, check=True)
+        subprocess.run([LUA, HERE / "check.lua", HERE / "main.lua", luminosa, "timing"], env=env, cwd=out, check=True)
         metrics(out / "frames.csv")
         bounds = read_json(out / "measurement-window.json")
         with (out / "frames.csv").open() as f:
@@ -112,7 +134,7 @@ def check(engine, godot, suite):
           f"{b'new_instance_batch' in engine.read_bytes()} (static check)")
 
 
-def stage(run, engine, godot, routes):
+def stage(run, engine, godot, routes, *, lua_jit=False):
     # Freeze one copy of the shared Release for every image and batch process.
     player = run / "player"
     player.mkdir()
@@ -124,6 +146,8 @@ def stage(run, engine, godot, routes):
     project.mkdir()
     for path in (HERE / "main.lua", ASSETS / "duel_clock.dll", ASSETS / "black.bmp", ASSETS / "white.bmp"):
         shutil.copy2(path, project / path.name)
+    if "batch-f32" in routes:
+        packed_producer(engine, project)
     exe = player / engine.name
     specs = {}
     for route in routes:
@@ -137,6 +161,8 @@ def stage(run, engine, godot, routes):
             spec = dict(exe=os.environ["ComSpec"], args=["/d", "/c", "launch.cmd"], expected_player=str(godot))
         else:
             spec = dict(exe=str(exe), args=["--no-focus-pause", "--non-interactive"], expected_player=str(exe))
+            if lua_jit:
+                spec["args"].append("--lua-jit")
         spec["cwd"] = str(folder)
         (folder / "launch.json").write_text(json.dumps(spec, indent=2), encoding="utf-8")
         specs[route] = spec
@@ -144,7 +170,7 @@ def stage(run, engine, godot, routes):
 
 
 def check_route(dest, route, n):
-    if route in ("batch-strict", "batch-count"):
+    if route in ("batch-strict", "batch-count", "batch-f32"):
         with (dest / "route.csv").open(newline="") as f:
             if list(csv.DictReader(f)) != [dict(route=route, count=str(n))]:
                 raise ValueError(f"{dest}: route or active count mismatch")
@@ -193,7 +219,7 @@ def capture_workload(run, route, n, spec, env):
     print(f"{route}: {swaps} consecutive swaps, all {n} ID positions and {2*n} submitted triangles per swap", flush=True)
 
 
-def measure(engine, godot, rounds, suite):
+def measure(engine, godot, rounds, suite, lua_jit=False):
     inputs(engine, godot)
     if b"new_instance_batch" not in engine.read_bytes():
         raise ValueError(f"Release player lacks new_instance_batch: {engine}")
@@ -201,7 +227,7 @@ def measure(engine, godot, rounds, suite):
     run.mkdir(parents=True)
     print(f"attribution run: {run}", flush=True)
     routes = SUITES[suite]
-    specs = stage(run, engine, godot, routes)
+    specs = stage(run, engine, godot, routes, lua_jit=lua_jit)
     runtime = run / "runtime"
     runtime.mkdir()
     env = dict(environment(runtime), SIDEREAL_GODOT=str(godot))
@@ -245,6 +271,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["check", "run"])
     parser.add_argument("--engine", type=Path, default=SIDEREAL)
+    parser.add_argument("--lua-jit", action="store_true", help="enable JIT for SideReaL players during a run")
     parser.add_argument("--godot", type=Path, default=GODOT)
     parser.add_argument("--rounds", type=int, choices=[2, 4, 6], default=6)
     parser.add_argument("--suite", choices=SUITES, default="image")
@@ -253,4 +280,4 @@ if __name__ == "__main__":
     if args.command == "check":
         check(engine, godot, args.suite)
     else:
-        measure(engine, godot, args.rounds, args.suite)
+        measure(engine, godot, args.rounds, args.suite, args.lua_jit)

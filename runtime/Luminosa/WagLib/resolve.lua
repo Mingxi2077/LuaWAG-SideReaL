@@ -132,25 +132,40 @@ end
 --   它返回相对路径（统一 `/`、字典序），不跟随符号链接。
 --   模块名采用**层前缀**：Lumi/Basic/rng.lua → Lumi.Basic.rng。
 --   这样 package.path 只需指向 <安装根>/Luminosa，且不同层不会互相覆盖。
-function M.list_modules(layer)
+function M.list_modules(layer, reload_files, exact_layer_names)
     local dir = M.layer_dir(layer)
-    local files = {}
+    local files
 
-    if type(wag) ~= "table" or type(wag.fs) ~= "table"
-        or type(wag.fs.list_files) ~= "function" then
-        wag.log.warn("wag.fs.list_files 不存在，层扫描跳过",
-                     string.format("层=%s", tostring(layer.name)))
-        return {}
-    end
+    if reload_files then
+        -- 用预检目录清单，仍由引导层决定哪些目录参与自动装载。
+        files = {}
+        local prefix = layer.dir .. "/"
+        if not exact_layer_names then prefix = prefix:lower() end
+        for _, path in ipairs(reload_files) do
+            local head = path:sub(1, #prefix)
+            if not exact_layer_names then head = head:lower() end
+            if head == prefix then
+                files[#files + 1] = path:sub(#prefix + 1)
+            end
+        end
+    else
 
-    local ok, listed = pcall(wag.fs.list_files, dir, true)
-    if not ok then
-        wag.log.warn("层目录扫描失败，按空层处理",
-                     string.format("层=%s 路径=%s 原因=%s",
-                                   tostring(layer.name), dir, tostring(listed)))
-        return {}
+        if type(wag) ~= "table" or type(wag.fs) ~= "table"
+            or type(wag.fs.list_files) ~= "function" then
+            wag.log.warn("wag.fs.list_files 不存在，层扫描跳过",
+                         string.format("层=%s", tostring(layer.name)))
+            return {}
+        end
+
+        local ok, listed = pcall(wag.fs.list_files, dir, true)
+        if not ok then
+            wag.log.warn("层目录扫描失败，按空层处理",
+                         string.format("层=%s 路径=%s 原因=%s",
+                                       tostring(layer.name), dir, tostring(listed)))
+            return {}
+        end
+        files = listed
     end
-    files = listed
 
     local out = {}
     for i = 1, #files do

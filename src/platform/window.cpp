@@ -39,6 +39,9 @@
 #endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#elif defined(__linux__)
+#include <filesystem>
+#include <system_error>
 #endif
 
 #include <array>
@@ -131,6 +134,10 @@ std::string executable_dir() {
     WideCharToMultiByte(CP_UTF8, 0, path.c_str(), static_cast<int>(path.size()), out.data(),
                         need, nullptr, nullptr);
     return out;
+#elif defined(__linux__)
+    std::error_code ec;
+    const auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
+    return ec ? std::string{} : exe.parent_path().string();
 #else
     // 【待定】其它平台怎么取。**尚未决策** —— 而"平台无关性方案"本身也待定
     //   （见 window.hpp 里的候选甲/乙）。这里返回空串 ⇒ 调用方报"必需件缺失"。
@@ -913,6 +920,8 @@ bool gamepad_handle_event(const SDL_Event& e) noexcept {
                        ? input_event_type::mouse_button_down
                        : input_event_type::mouse_button_up;
         out.button = e.button.button; // 1..5（SDL 的 LEFT/MIDDLE/RIGHT/X1/X2）
+        out.x = e.button.x;
+        out.y = e.button.y;
         return true;
 
     case SDL_EVENT_MOUSE_WHEEL: {

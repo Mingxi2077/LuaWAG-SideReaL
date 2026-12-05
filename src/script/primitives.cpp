@@ -298,9 +298,7 @@ bool exact_handle(double n, lua_Integer& out) {
 /// ③ **C 类（池满 ×2）本轮没做**：`spawn` / `replace` 里的 `allocate()`
 /// 仍是 `fail_internal` ⇒ 池满依然终止。要换成 `try_allocate` + 交界处报。
 ///
-/// ④ **D 类（`write_batch` 先写后查）本轮没做**：
-/// 它仍是"先写 17 个字段、再查 blend/vcolor/tex_alpha"，命中 E3
-///（副作用已发生）⇒ 按 E3 它**必须保持 L4**，直到改成两个 pass。
+/// ④ `write_batch` 校验并暂存整批字段，全部合法后才写回容器。
 ///
 /// ⑤ 深层的 `get()` / `fail_bad_handle` 一行未动 —— 它们从此成为
 /// **真正的不可达断言**（附录 A 的架构立场由此恢复）。若哪天再被触发，
@@ -308,7 +306,7 @@ bool exact_handle(double n, lua_Integer& out) {
 /// =============================================================================
 wag::container::container* require_container(wag::engine& eng,
                                             wag::container::handle h,
-                                            const char* where) {
+                                            const char* where, int batch_row = 0) {
     using namespace wag::container;
 
     const handle_failure f = eng.containers().probe(h);
@@ -339,6 +337,13 @@ wag::container::container* require_container(wag::engine& eng,
     e.got = got;
     e.want = "一个存活的容器句柄（：旧句柄被使用必须报错）";
     e.sentence = "容器句柄无效";
+    char location[96], message[128];
+    if (batch_row > 0) {
+        std::snprintf(location, sizeof(location), "%s 第 %d 行的 handle", where, batch_row);
+        std::snprintf(message, sizeof(message), "%s：容器句柄无效", location);
+        e.where = location;
+        e.sentence = message;
+    }
     wag::fail_boundary(e); // E8 之后这里会抛；现在仍终止（见上面"还差什么"①）
 }
 
@@ -802,6 +807,15 @@ int l_audio_load(lua_State* L) {
     return 1;
 }
 
+int l_audio_import_wav(lua_State* L) {
+    auto& eng = engine_of(L);
+    const char* name = luaL_checkstring(L, 1);
+    const char* path = luaL_checkstring(L, 2);
+    const std::uint64_t h = eng.audio().import_wav(name, path);
+    lua_pushnumber(L, static_cast<lua_Number>(h));
+    return 1;
+}
+
 int l_audio_unload(lua_State* L) {
     auto& eng = engine_of(L);
     eng.audio().unload(luaL_checkstring(L, 1));
@@ -1109,6 +1123,35 @@ bool batch_float(double n) {
 
 instance_batch* check_instance_batch(lua_State* L) {
     return static_cast<instance_batch*>(luaL_checkudata(L, 1, instance_batch_type));
+}
+
+int l_set_positions_f32(lua_State* L) {
+    static_assert(std::numeric_limits<unsigned char>::digits == 8 &&
+                  sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
+    luaL_checktype(L, 1, LUA_TUSERDATA);
+    auto* batch = check_instance_batch(L);
+    luaL_checktype(L, 2, LUA_TNUMBER);
+    const int first = batch_index(L, 2, 1, batch->count + 1) - 1;
+    luaL_checktype(L, 3, LUA_TSTRING);
+    luaL_checktype(L, 4, LUA_TNUMBER);
+    const std::size_t count = batch_index(L, 4, 0, batch->count - first);
+    std::size_t bytes;
+    const auto* p = reinterpret_cast<const unsigned char*>(lua_tolstring(L, 3, &bytes));
+    if (count > bytes / 8) return luaL_argerror(L, 3, "packed XY prefix too short");
+    if (count == 0) return 0;
+
+    float* xy = batch->positions();
+    float* staged = xy + static_cast<std::size_t>(batch->count) * 2;
+    for (std::size_t i = 0; i < count * 2; ++i, p += 4) {
+        const std::uint32_t bits = std::uint32_t{p[0]} | (std::uint32_t{p[1]} << 8) |
+                                   (std::uint32_t{p[2]} << 16) | (std::uint32_t{p[3]} << 24);
+        if ((bits & 0x7f800000u) == 0x7f800000u) {
+            return luaL_error(L, "set_positions_f32: entry %d must be finite", static_cast<int>(i + 1));
+        }
+        std::memcpy(staged + i, &bits, sizeof(bits));
+    }
+    std::memcpy(xy + static_cast<std::size_t>(first) * 2, staged, count * 8);
+    return 0;
 }
 
 int l_instance_set_positions(lua_State* L) {
@@ -2744,30 +2787,31 @@ int l_image_anchor(lua_State* L) {
 #if defined(WAG_HAVE_LUAJIT)
 namespace {
 
-/// 取一个"必须是数字"的参数；否则 L3。
-lua_Integer rng_integer(lua_State* L, int idx, const char* where) {
-    if (!lua_isnumber(L, idx)) {
-        wag::error_value e;
-        e.cls = wag::error_class::boundary_validation;
-        e.where = where;
-        e.got = luaL_typename(L, idx);
-        e.want = "一个整数";
-        wag::fail_boundary(e);
+constexpr double kMaxExactLuaInt = 9007199254740991.0; // 2^53-1
+
+/// LuaJIT 会截断小数，必须先检查数值再转成整数。
+std::int64_t rng_integer(lua_State* L, int idx, const char* where,
+                         double min, double max) {
+    int isnum = 0;
+    const double value = lua_tonumberx(L, idx, &isnum);
+    if (isnum && value >= min && value <= max && std::trunc(value) == value) {
+        return static_cast<std::int64_t>(value);
     }
-    return static_cast<lua_Integer>(lua_tonumber(L, idx));
+
+    char got[64];
+    char want[96];
+    std::snprintf(got, sizeof(got), "%g", value);
+    std::snprintf(want, sizeof(want), "%.0f..%.0f 内的整数", min, max);
+    wag::error_value e;
+    e.cls = wag::error_class::boundary_validation;
+    e.where = where;
+    e.got = isnum ? got : luaL_typename(L, idx);
+    e.want = want;
+    wag::fail_boundary(e);
 }
 
-/// 取一个流句柄；非数字 ⇒ L3。
 std::uint64_t rng_handle(lua_State* L, int idx, const char* where) {
-    if (!lua_isnumber(L, idx)) {
-        wag::error_value e;
-        e.cls = wag::error_class::boundary_validation;
-        e.where = where;
-        e.got = luaL_typename(L, idx);
-        e.want = "一个随机流句柄（wag.rng.new_stream 的返回值）";
-        wag::fail_boundary(e);
-    }
-    return static_cast<std::uint64_t>(static_cast<double>(lua_tonumber(L, idx)));
+    return static_cast<std::uint64_t>(rng_integer(L, idx, where, 1, kMaxExactLuaInt));
 }
 
 /// 句柄无效（未创建、或脚本重载前留下的旧句柄）⇒ L3。
@@ -2796,15 +2840,8 @@ int l_rng_master_seed(lua_State* L) {
 /// 【index 只能是 0/1/2】0 = main，1 = pause，2 = ext
 /// —— 这是**平台层预设**（已定），越界属于调用方写错 ⇒ L3。
 int l_rng_new_stream(lua_State* L) {
-    const lua_Integer idx = rng_integer(L, 1, "wag.rng.new_stream 的 index");
-    if (idx < 0 || idx >= static_cast<lua_Integer>(wag::rng::kStreamCount)) {
-        wag::error_value e;
-        e.cls = wag::error_class::boundary_validation;
-        e.where = "wag.rng.new_stream 的 index";
-        e.got = "越界";
-        e.want = "0（main）/ 1（pause）/ 2（ext）";
-        wag::fail_boundary(e);
-    }
+    const std::int64_t idx = rng_integer(
+        L, 1, "wag.rng.new_stream 的 index", 0, wag::rng::kStreamCount - 1);
     const std::uint64_t h =
         engine_of(L).rng().new_stream(static_cast<std::uint32_t>(idx));
     if (h == 0) {
@@ -2828,11 +2865,12 @@ int l_rng_uint32(lua_State* L) {
 /// wag.rng.int(handle, lo, hi) -> [lo, hi]（**含两端**）
 int l_rng_int(lua_State* L) {
     const std::uint64_t h = rng_handle(L, 1, "wag.rng.int 的 handle");
-    const lua_Integer lo = rng_integer(L, 2, "wag.rng.int 的 lo");
-    const lua_Integer hi = rng_integer(L, 3, "wag.rng.int 的 hi");
+    const std::int64_t lo = rng_integer(
+        L, 2, "wag.rng.int 的 lo", -kMaxExactLuaInt, kMaxExactLuaInt);
+    const std::int64_t hi = rng_integer(
+        L, 3, "wag.rng.int 的 hi", -kMaxExactLuaInt, kMaxExactLuaInt);
     std::int64_t out = 0;
-    if (!engine_of(L).rng().next_int(h, static_cast<std::int64_t>(lo),
-                                     static_cast<std::int64_t>(hi), out)) {
+    if (!engine_of(L).rng().next_int(h, lo, hi, out)) {
         if (hi < lo) {
  // 【不自动交换（已定）】"区间写反"是从不合法的输入，
  // 宽容版会静默给出一段反过来的区间，比报错更难查。
@@ -2876,8 +2914,9 @@ int l_rng_state(lua_State* L) {
 /// wag.rng.set_state(handle, lo, hi)
 int l_rng_set_state(lua_State* L) {
     const std::uint64_t h = rng_handle(L, 1, "wag.rng.set_state 的 handle");
-    const lua_Integer lo = rng_integer(L, 2, "wag.rng.set_state 的 lo");
-    const lua_Integer hi = rng_integer(L, 3, "wag.rng.set_state 的 hi");
+    constexpr double max_word = std::numeric_limits<std::uint32_t>::max();
+    const std::int64_t lo = rng_integer(L, 2, "wag.rng.set_state 的 lo", 0, max_word);
+    const std::int64_t hi = rng_integer(L, 3, "wag.rng.set_state 的 hi", 0, max_word);
     if (!engine_of(L).rng().set_state(h, static_cast<std::uint32_t>(lo),
                                       static_cast<std::uint32_t>(hi))) {
         rng_bad_handle("wag.rng.set_state 的 handle");
@@ -3414,6 +3453,58 @@ int l_container_write(lua_State* L) {
     return 0;
 }
 
+int l_container_write_positions(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    luaL_checktype(L, 2, LUA_TTABLE);
+    // LuaJIT's rawgeti accepts an int. Bound the largest XY index before narrowing.
+    constexpr int max_count = std::numeric_limits<int>::max() / 2;
+    if (lua_type(L, 3) != LUA_TNUMBER) {
+        return luaL_argerror(L, 3, "count must be a nonnegative integer");
+    }
+    const double n = lua_tonumber(L, 3);
+    if (!(n >= 0 && n <= max_count && std::floor(n) == n)) {
+        return luaL_argerror(L, 3, "count outside the exact integer prefix range");
+    }
+    const int count = static_cast<int>(n);
+    if (count == 0) return 0;
+
+    auto& pools = engine_of(L).containers();
+    auto push_row = [L](int row) {
+        lua_rawgeti(L, 1, row);
+        lua_rawgeti(L, 2, 2 * row - 1);
+        lua_rawgeti(L, 2, 2 * row);
+    };
+    for (int row = 1; row <= count; ++row) {
+        push_row(row);
+        lua_Integer raw;
+        if (lua_type(L, -3) != LUA_TNUMBER || !exact_handle(lua_tonumber(L, -3), raw)) {
+            return luaL_error(L, "write_positions[%d].handle: expected an exact handle", row);
+        }
+        const auto failure = pools.probe(static_cast<handle>(raw));
+        if (failure != handle_failure::none) {
+            return luaL_error(L, "write_positions[%d].handle: %s", row, handle_failure_name(failure));
+        }
+        if (lua_type(L, -2) != LUA_TNUMBER || !batch_float(lua_tonumber(L, -2))) {
+            return luaL_error(L, "write_positions[%d].x: expected a finite float", row);
+        }
+        if (lua_type(L, -1) != LUA_TNUMBER || !batch_float(lua_tonumber(L, -1))) {
+            return luaL_error(L, "write_positions[%d].y: expected a finite float", row);
+        }
+        lua_pop(L, 3);
+    }
+
+    // The argument tables stay rooted. Raw reads of validated numbers and pool
+    // lookups cannot allocate, run Lua or yield, so the checked rows stay valid.
+    for (int row = 1; row <= count; ++row) {
+        push_row(row);
+        auto* c = pools.try_get(static_cast<handle>(lua_tonumber(L, -3)));
+        c->x = static_cast<float>(lua_tonumber(L, -2));
+        c->y = static_cast<float>(lua_tonumber(L, -1));
+        lua_pop(L, 3);
+    }
+    return 0;
+}
+
 // -----------------------------------------------------------------------------
 // 批量回写（b 方案的"每池一次回写"）
 //
@@ -3423,139 +3514,121 @@ int l_container_write(lua_State* L) {
 // handle, x, y, vx, vy, rot, sx, sy, z, rgba, frame, blend, motion, visible,
 // layer, vcolor, tex_alpha
 //
-// 【为什么不是 FFI】工程的 harden 已经把 ffi/jit 封死（WagLib/harden.lua：
-// "ffi 允许脚本直接读写内存 ⇒ 同一项目在不同机器上行为可能不同"）。
-// 因此批量回写只能由 C 侧读 Lua 数组 —— 每个数一次 rawgeti/tonumber。
-// 这比逐对象 write 省在：**一次跨界** + 没有 13 次哈希 getfield + 没有逐字段判型。
-// 【句柄失效 ⇒ L3】：批量里混进一个死句柄，是库层列表没维护对，
-// 不能跳过（跳过等于静默丢对象）。
+// 按行、按列原始读取，整批有效后再按原顺序写入。
 // -----------------------------------------------------------------------------
-int l_container_write_batch(lua_State* L) {
+int container_write_batch(lua_State* L) {
     auto& eng = engine_of(L);
-    const lua_Integer raw_pool =
-        read_handle_arg(L, 1, "write_batch 的 pool id");
-    const lua_Integer n = luaL_checkinteger(L, 2);
+    const lua_Integer raw_pool = read_handle_arg(L, 1, "write_batch 的 pool id");
+    const double raw_count = luaL_checknumber(L, 2);
     luaL_checktype(L, 3, LUA_TTABLE);
     if (raw_pool > 0xFFFFFFFFLL) {
         return luaL_error(L, "write_batch 的 pool id 越界");
     }
-    if (n < 0) {
-        return luaL_error(L, "write_batch 的行数不能为负");
-    }
-    const lua_Integer need = n * 17;
- // LuaJIT（5.1）只有 lua_objlen；lua_rawlen 是 5.2 的名字
-    if (static_cast<lua_Integer>(lua_objlen(L, 3)) < need) {
-        return luaL_error(L, "write_batch：flat 长度不足（需要 %d 个数）",
-                          static_cast<int>(need));
-    }
 
- // 【A 类 · 池 id 存在性】原本靠 pool() 内部的 fail_internal（⇒ 终止）
- // **只校验、不取值**：下面的循环改走 require_container 按句柄路由，
- // 所以这里既不需要 pool_id 也不需要 pool 引用（留着会变成未使用变量）。
+    constexpr int fields = 17;
+    const auto in_integer_range = [](double value, double min, double max) {
+        return value >= min && value <= max && std::floor(value) == value;
+    };
+    if (!in_integer_range(raw_count, 0, std::numeric_limits<int>::max() / fields)) {
+        return luaL_error(L, "write_batch 的行数必须是非负整数且不能超出 flat 索引范围");
+    }
+    const int n = static_cast<int>(raw_count);
+    const int need = n * fields;
+    if (lua_objlen(L, 3) < static_cast<std::size_t>(need)) {
+        return luaL_error(L, "write_batch 的 flat 长度不足（需要 %d 个数）", need);
+    }
+    // pool 必须存在，各行仍按句柄定位目标。
     (void)require_pool_id(eng, static_cast<std::uint32_t>(raw_pool),
                           "write_batch 的 pool id");
 
- // =========================================================================
- // D 类 · 两趟走（E3：报错必须在副作用之前）
- //
- // 【为什么不一趟走完】原先"边写边查"：17 个字段已写进容器之后，才检查
- // blend/vcolor/tex_alpha。命中 E3（副作用已发生）⇒ 那一处只能 L4（终止）。
- // 要让它变成可捕获的 L3，必须先把**所有会失败的事**做完，再统一写。
- //
- // 【第一趟为什么只读 4 个数】它要 handle（解析容器）+ 三个范围字段。
- // 其余 13 个字段在任何情况下都写不失败 ⇒ 不必预读。
- //
- // 【顺带修掉一个洞】旧检查拿**已截断成 u8 的值**去比（`c->blend > 7`）：
- // `blend = 256` 截断成 0 ⇒ 静默通过。第一趟拿原始值比，256 会被拦下。
- // 这正是原注释"越界即 L3，不静默取模"想要而没做到的。
- // =========================================================================
-    auto int_at = [L](lua_Integer idx) -> lua_Integer {
-        lua_rawgeti(L, 3, idx);
-        const lua_Integer v = lua_tointeger(L, -1);
-        lua_pop(L, 1);
-        return v;
-    };
+    if (n == 0) return 0;
+    constexpr double kMaxExactLuaInt = 9007199254740991.0; // 2^53-1
 
- // ---- 第一趟：解析容器 + 校验范围。**一个字段都不写。**
-    std::vector<wag::container::container*> targets;
+    // 同 draw_vertices 一样复用暂存；Lua 抛错可能长跳转，
+    // 不能把需要析构的缓冲交给它。这段只做 rawget 和数值转换，不派发回调。
+    using container = wag::container::container;
+    static std::vector<container*> targets;
+    static std::vector<container> values;
+    targets.clear();
+    values.clear();
     targets.reserve(static_cast<std::size_t>(n));
-    for (lua_Integer i = 0; i < n; ++i) {
-        const lua_Integer b = i * 17;
+    values.reserve(static_cast<std::size_t>(n));
 
-        lua_rawgeti(L, 3, b + 1);
-        const lua_Integer raw_handle = handle_from_number(
-            static_cast<double>(lua_tonumber(L, -1)), "write_batch 的 handle");
-        lua_pop(L, 1);
-
- // 【B 类 · 死句柄】原本 try_get 失败后 fail_internal ⇒ 终止
-        targets.push_back(require_container(
-            eng, static_cast<handle>(raw_handle), "write_batch 的 handle"));
-
-        const lua_Integer blend = int_at(b + 12);
-        const lua_Integer vcolor = int_at(b + 16);
-        const lua_Integer tex_alpha = int_at(b + 17);
-        if (blend < 0 || blend > 7 || vcolor < 0 || vcolor > 3 ||
-            tex_alpha < 0 || tex_alpha > 1) {
- // 【D 类 · 原本是"写完之后"的 fail_internal（⇒ 终止）】
-            std::string got = "第 " + std::to_string(i) + " 行：blend=" +
-                              std::to_string(blend) + " vcolor=" +
-                              std::to_string(vcolor) + " tex_alpha=" +
-                              std::to_string(tex_alpha);
+    for (int i = 0; i < n; ++i) {
+        const int base = i * fields;
+        const auto bad_field = [i](const char* field, const char* got, const char* want) {
+            char where[96];
+            std::snprintf(where, sizeof(where), "write_batch 第 %d 行的 %s", i + 1, field);
             wag::error_value e;
             e.cls = wag::error_class::boundary_validation;
-            e.where = "write_batch 的 flat（ 三态）";
+            e.where = where;
             e.got = got;
-            e.want = "blend 0..7 / vcolor 0..3 / tex_alpha 0..1";
-            e.sentence = "批量回写：三态字段越界（整批未写入）";
-            wag::log::record("交界", "write_batch 拒绝越界的三态字段", got);
-            wag::fail_boundary(e); // E8 之后会抛
-        }
+            e.want = want;
+            wag::fail_boundary(e);
+        };
+        const auto number_at = [&](int offset, const char* field) {
+            int isnum = 0;
+            lua_rawgeti(L, 3, base + offset);
+            const double value = lua_tonumberx(L, -1, &isnum);
+            if (!isnum) {
+                bad_field(field, luaL_typename(L, -1), "一个数");
+            }
+            lua_pop(L, 1);
+            return value;
+        };
+        const auto float_at = [&](int offset, const char* field) {
+            const double value = number_at(offset, field);
+            if (!batch_float(value)) {
+                char got[64];
+                std::snprintf(got, sizeof(got), "%g", value);
+                bad_field(field, got, "float 范围内的有限实数");
+            }
+            return static_cast<float>(value);
+        };
+        const auto integer_at = [&](int offset, const char* field, double min, double max) {
+            const double value = number_at(offset, field);
+            if (!in_integer_range(value, min, max)) {
+                char got[64];
+                char want[96];
+                std::snprintf(got, sizeof(got), "%g", value);
+                std::snprintf(want, sizeof(want), "%.0f..%.0f 内的整数", min, max);
+                bad_field(field, got, want);
+            }
+            return static_cast<std::int64_t>(value);
+        };
+
+        const auto raw_handle = integer_at(1, "handle", 0, kMaxExactLuaInt);
+        container* const target = require_container(
+            eng, static_cast<handle>(raw_handle), "write_batch", i + 1);
+        container row = *target;
+        row.x = float_at(2, "x");
+        row.y = float_at(3, "y");
+        row.vx = float_at(4, "vx");
+        row.vy = float_at(5, "vy");
+        row.rot = float_at(6, "rot");
+        row.sx = float_at(7, "sx");
+        row.sy = float_at(8, "sy");
+        row.z = float_at(9, "z");
+        row.rgba = static_cast<std::uint32_t>(integer_at(10, "rgba", 0, 0xFFFFFFFFu));
+        row.frame = static_cast<std::uint16_t>(integer_at(11, "frame", 0, 65535));
+        row.blend = static_cast<std::uint8_t>(integer_at(12, "blend", 0, 7));
+        row.motion = static_cast<std::uint8_t>(integer_at(13, "motion", 0, 255));
+        row.visible = static_cast<std::uint8_t>(integer_at(14, "visible", 0, 1));
+        row.layer = integer_at(15, "layer", -kMaxExactLuaInt, kMaxExactLuaInt);
+        row.vcolor = static_cast<std::uint8_t>(integer_at(16, "vcolor", 0, 3));
+        row.tex_alpha = static_cast<std::uint8_t>(integer_at(17, "tex_alpha", 0, 1));
+        targets.push_back(target);
+        values.push_back(row);
     }
 
- // ---- 第二趟：写入。**这一趟不可能失败**（只读 Lua 栈 + 赋值）
- // ⇒ "整批检查全对才放行"在结构上成立，不靠纪律。
-    for (lua_Integer i = 0; i < n; ++i) {
-        const lua_Integer b = i * 17;
-        wag::container::container* c = targets[static_cast<std::size_t>(i)];
-
-        lua_rawgeti(L, 3, b + 2);
-        c->x = static_cast<float>(lua_tonumber(L, -1));
-        lua_pop(L, 1);
-        lua_rawgeti(L, 3, b + 3);
-        c->y = static_cast<float>(lua_tonumber(L, -1));
-        lua_pop(L, 1);
-        lua_rawgeti(L, 3, b + 4);
-        c->vx = static_cast<float>(lua_tonumber(L, -1));
-        lua_pop(L, 1);
-        lua_rawgeti(L, 3, b + 5);
-        c->vy = static_cast<float>(lua_tonumber(L, -1));
-        lua_pop(L, 1);
-        lua_rawgeti(L, 3, b + 6);
-        c->rot = static_cast<float>(lua_tonumber(L, -1));
-        lua_pop(L, 1);
-        lua_rawgeti(L, 3, b + 7);
-        c->sx = static_cast<float>(lua_tonumber(L, -1));
-        lua_pop(L, 1);
-        lua_rawgeti(L, 3, b + 8);
-        c->sy = static_cast<float>(lua_tonumber(L, -1));
-        lua_pop(L, 1);
-        lua_rawgeti(L, 3, b + 9);
-        c->z = static_cast<float>(lua_tonumber(L, -1));
-        lua_pop(L, 1);
-        lua_rawgeti(L, 3, b + 10);
-        c->rgba = static_cast<std::uint32_t>(lua_tointeger(L, -1));
-        lua_pop(L, 1);
-        lua_rawgeti(L, 3, b + 11);
-        c->frame = static_cast<std::uint16_t>(lua_tointeger(L, -1));
-        lua_pop(L, 1);
-        c->blend = static_cast<std::uint8_t>(int_at(b + 12));
-        c->motion = static_cast<std::uint8_t>(int_at(b + 13));
-        c->visible = static_cast<std::uint8_t>(int_at(b + 14));
-        c->layer = static_cast<std::int64_t>(int_at(b + 15));
-        c->vcolor = static_cast<std::uint8_t>(int_at(b + 16));
-        c->tex_alpha = static_cast<std::uint8_t>(int_at(b + 17));
+    for (std::size_t i = 0; i < targets.size(); ++i) {
+        *targets[i] = values[i];
     }
     return 0;
+}
+
+int l_container_write_batch(lua_State* L) {
+    return call_on_lua_thread(L, container_write_batch);
 }
 
 int l_container_kill(lua_State* L) {
@@ -3936,7 +4009,6 @@ int l_collide_stats(lua_State* L) {
 }
 
 } // namespace
-#endif // WAG_HAVE_LUAJIT
 
 // =============================================================================
 // wag.input —— 输入查询（I1–I14）
@@ -4513,6 +4585,8 @@ int l_fs_list_files(lua_State* L) {
     return 1;
 }
 
+#endif // WAG_HAVE_LUAJIT
+
 void register_primitives(state& st, wag::engine& eng) {
     if (!st.is_created()) {
         wag::fail_internal("注册引擎原语时脚本状态尚未建立");
@@ -4596,6 +4670,7 @@ void register_primitives(state& st, wag::engine& eng) {
  // 资源与 voice 分离 ⇒ 同一个音效可以同时响多次。
     lua_createtable(L, 0, 17);
     lua_pushcclosure(L, (l_audio_load), 0);            lua_setfield(L, -2, "load");
+    lua_pushcclosure(L, (l_audio_import_wav), 0);      lua_setfield(L, -2, "import_wav");
     lua_pushcclosure(L, (l_audio_unload), 0);          lua_setfield(L, -2, "unload");
     lua_pushcclosure(L, (l_audio_lookup), 0);          lua_setfield(L, -2, "lookup");
     lua_pushcclosure(L, (l_audio_duration), 0);        lua_setfield(L, -2, "duration");
@@ -4676,6 +4751,7 @@ void register_primitives(state& st, wag::engine& eng) {
     lua_createtable(L, 0, 0);
     if (luaL_newmetatable(L, instance_batch_type)) {
         lua_newtable(L);
+        WAG_SET_FN(L, set_positions_f32);
         lua_pushcfunction(L, l_instance_set_positions);
         lua_setfield(L, -2, "set_positions");
         lua_pushcfunction(L, l_instance_draw);
@@ -4744,6 +4820,7 @@ void register_primitives(state& st, wag::engine& eng) {
      lua_setfield(L, -2, "spawn"));
     (lua_pushcclosure(L, (&l_container_write), 0),
      lua_setfield(L, -2, "write"));
+    WAG_SET_FN_AS(L, container_write_positions, "write_positions");
     (lua_pushcclosure(L, (&l_container_kill), 0),
      lua_setfield(L, -2, "kill"));
     (lua_pushcclosure(L, (&l_container_alive), 0),

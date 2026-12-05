@@ -126,6 +126,7 @@ struct command_line {
     ///   而 `frame.cpp` 每帧读 `has_focus()` ⇒ 永久暂停 ⇒ 帧数永远数不满，
     ///   `WAG_EXIT_AFTER` 之类的自测全部挂死。
     bool no_focus_pause = false;
+    bool lua_jit = false;
 
     /// 控制通道的**控制台目录**（`--control=<dir>`）。空 ⇒ 通道关闭（默认）。
     ///
@@ -155,6 +156,8 @@ command_line parse_command_line(int argc, char** argv) {
             out.diagnostics = true;
         } else if (std::strcmp(a, "--no-focus-pause") == 0) {
             out.no_focus_pause = true;
+        } else if (std::strcmp(a, "--lua-jit") == 0) {
+            out.lua_jit = true;
         } else if (std::strcmp(a, "--no-log") == 0) {
             out.no_log = true;
         } else if (std::strncmp(a, "--control=", 10) == 0) {
@@ -335,6 +338,7 @@ int main(int argc, char** argv) {
     //    ⇒ 于是"启动失败"只可能来自"动作"，不可能来自"构造"。
     // -------------------------------------------------------------------------
     wag::engine eng;
+    eng.script().configure_jit(cli.lua_jit);
 
     // 【失焦暂停是**启动期**的选择，不是脚本能调的东西】
     //   理由见 command_line::no_focus_pause 的注释：它必须在 CI 与玩家机器上

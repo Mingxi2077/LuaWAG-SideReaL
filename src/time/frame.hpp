@@ -29,6 +29,7 @@
 #include "space/rect.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 // 【命名空间】原 `wag::core`，现为 `wag::time`（1.2："帧、时间线、
@@ -429,7 +430,7 @@ private:
     void stage_state_apply(engine& eng);
 
  /// 阶段 12：呈现。
-    void stage_present(engine& eng);
+    void stage_present(engine& eng, std::optional<bool> blend_before_flush);
 
  // -------------------------------------------------------------------------
  // 帧率控制器的状态（只属于阶段 2）

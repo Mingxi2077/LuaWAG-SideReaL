@@ -11,7 +11,7 @@
 //    ⑤ 椭圆 vs 椭圆 / 椭圆 vs 矩形：保守 —— 真实的相交**一定**报，
 //       真实的分离**可能**被报成相交（宁可多判）
 //    ⑥ 矩形 vs 矩形：SAT（轴对齐 + 旋转）
-//    ⑦ AABB：圆/正方形与角度无关；矩形旋转 45° 的解析值
+//    ⑦ AABB：圆的半径与角度无关；矩形（含正方形）的边界取自旋转后的四角
 //
 //  【怎么跑】先构建 release-with-deps，再：
 //    g++ -O2 -std=c++20 -I src bench/hit_check.cpp -o bench/hit_check.exe \
@@ -165,9 +165,11 @@ int main() {
     const hit_entry circle5 = make_ellipse(5, 5);
     const hit_aabb b0 = hit_world_aabb(circle5, 100, 100, 0);
     const hit_aabb b1 = hit_world_aabb(circle5, 100, 100, 1.234f);
-    check(near(b0.min_x, 95) && near(b0.max_y, 105), "圆 AABB = 中心 ± 5");
-    check(near(b1.min_x, 95) && near(b1.max_y, 105),
-          "圆的 AABB 与角度无关（跳过三角函数）");
+    check(near(b0.min_x, 95) && near(b0.min_y, 95) &&
+          near(b0.max_x, 105) && near(b0.max_y, 105), "圆 AABB = 中心 ± 5");
+    check(near(b1.min_x, b0.min_x) && near(b1.min_y, b0.min_y) &&
+          near(b1.max_x, b0.max_x) && near(b1.max_y, b0.max_y),
+          "圆绕中心旋转后四条 AABB 边界均不变");
 
     const hit_aabb b2 = hit_world_aabb(make_rect(10, 4), 0, 0, 0);
     check(near(b2.min_x, -5) && near(b2.max_y, 2), "10×4 矩形 rot=0 的 AABB");
@@ -176,6 +178,23 @@ int main() {
     const hit_aabb b4 = hit_world_aabb(make_rect(10, 4), 0, 0, quarter_pi);
     check(near(b4.max_x, 4.9497f) && near(b4.max_y, 4.9497f),
           "10×4 矩形 rot=45° 的 AABB = ±4.9497");
+
+    // cos=4/5、sin=-3/5：四角依次落在 (10,5)、(-2,-11)、(-10,-5)、(2,11)。
+    const hit_aabb corners =
+        hit_world_aabb(make_rect(10, 20), 0, 0, std::atan2(-3.0f, 4.0f));
+    check(near(corners.min_x, -10) && near(corners.max_x, 10) &&
+          near(corners.min_y, -11) && near(corners.max_y, 11),
+          "10×20 矩形旋转后，四个角分别确定一条 AABB 边界");
+
+    const hit_entry square = make_rect(2, 2);
+    const hit_aabb square_box = hit_world_aabb(square, 30.75f, 10, quarter_pi);
+    const float half_diagonal = std::sqrt(2.0f);
+    check(near(square_box.min_x, 30.75f - half_diagonal) &&
+          near(square_box.max_x, 30.75f + half_diagonal) &&
+          near(square_box.min_y, 10 - half_diagonal) && near(square_box.max_y, 10 + half_diagonal),
+          "45° 正方形的四个角撑开 AABB，右端跨过 x=32 格线");
+    check(hit_overlap(square, 30.75f, 10, quarter_pi, make_point(), 32, 10, 0),
+          "跨格点 (32,10) 位于旋转正方形内，窄相命中");
 
     const hit_aabb b5 = hit_world_aabb(make_ellipse(8, 3, 10, 0), 0, 0, half_pi);
     check(near(b5.min_x, -3) && near(b5.max_y, 18),

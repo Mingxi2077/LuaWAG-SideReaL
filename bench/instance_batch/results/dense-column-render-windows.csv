@@ -1,0 +1,13 @@
+series,metric,baseline_ms,candidate_ms,noise,wins
+private-batch-count-vs-columns-direct,p50_ms,0.50912495,0.272625,1.1198495163024005,6
+private-batch-count-vs-columns-direct,p95_ms,0.71905005,0.62600005,1.299382272661974,0
+private-batch-count-vs-columns-direct,p99_ms,0.9511,0.93655005,1.5458713907960473,0
+private-batch-count-vs-columns-packed,p50_ms,0.51292495,0.296474925,1.1928036320434487,6
+private-batch-count-vs-columns-packed,p95_ms,0.73259995,0.64119995,1.2643112909593368,2
+private-batch-count-vs-columns-packed,p99_ms,0.9612,0.86869995,1.416666465206703,1
+private-columns-table-vs-columns-packed,p50_ms,0.759425,0.324574975,1.2070063694267517,6
+private-columns-table-vs-columns-packed,p95_ms,0.92039995,0.64755005,1.2342898005672291,5
+private-columns-table-vs-columns-packed,p99_ms,1.0963,0.85935,1.2058453396524487,4
+integrated-batch-count-vs-columns-packed,p50_ms,0.506225,0.29765,1.2561151412714235,6
+integrated-batch-count-vs-columns-packed,p95_ms,0.70545,0.57350005,1.3363577446532728,1
+integrated-batch-count-vs-columns-packed,p99_ms,0.88815,0.8228,1.341255605381166,2
