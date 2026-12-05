@@ -109,9 +109,28 @@ std::string read_source_line(std::string_view file, int line) {
     return truncate(std::move(text), kMaxSourceLine);
 }
 
+std::string_view layer_of(std::string_view file, bool external) {
+    if (external) {
+        return "external";
+    }
+    if (file.starts_with("Luminosa/Project/")) {
+        return "project";
+    }
+    if (file.starts_with("Luminosa/WagLib/")) {
+        return "waglib";
+    }
+    if (file.starts_with("Luminosa/Lumi/")) {
+        return "lumi";
+    }
+    if (file.starts_with("Luminosa/Nosa/")) {
+        return "nosa";
+    }
+    return "unknown";
+}
+
 void append_frame(std::string& json, bool& first, std::string_view file,
                   int line, std::string_view func, std::string_view what,
-                  bool external) {
+                  std::string_view layer, bool external) {
     if (!first) {
         json += ',';
     }
@@ -131,6 +150,8 @@ void append_frame(std::string& json, bool& first, std::string_view file,
     json += escape_json(func);
     json += "\",\"what\":\"";
     json += escape_json(what);
+    json += "\",\"layer\":\"";
+    json += escape_json(layer);
     json += '"';
     if (external) {
         json += ",\"external\":true";
@@ -148,6 +169,7 @@ void build_trace(lua_State* L) {
     bool first_frame = true;
     bool truncated = false;
     bool have_top = false;
+    bool have_user = false;
     std::size_t frame_count = 0;
 
     for (int level = 1; level <= 64; ++level) {
@@ -178,6 +200,7 @@ void build_trace(lua_State* L) {
         std::string file = wag::paths::relativize(source);
         file = truncate(std::move(file), kMaxFile);
         bool external = wag::paths::is_external(source);
+        std::string_view layer = layer_of(file, external);
 
         std::string func = ar.name != nullptr ? ar.name : what;
         func = truncate(std::move(func), kMaxFunc);
@@ -190,13 +213,20 @@ void build_trace(lua_State* L) {
             trace.source_line = read_source_line(file, ar.currentline);
         }
 
+        if (!have_user && layer == "project") {
+            have_user = true;
+            trace.user_file = file;
+            trace.user_line = ar.currentline;
+            trace.user_source_line = read_source_line(file, ar.currentline);
+        }
+
         if (frame_count >= kMaxFrames) {
             truncated = true;
             break;
         }
 
         append_frame(stack_json, first_frame, file, ar.currentline, func,
-                     what, external);
+                     what, layer, external);
         ++frame_count;
     }
 

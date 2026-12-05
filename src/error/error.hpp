@@ -167,6 +167,9 @@ struct error_trace {
     int line = 0;             ///< 第一帧行号；<= 0 = 未知
     bool external = false;    ///< 第一帧是否在安装根外
     std::string source_line;  ///< 出错行原文
+    std::string user_file;    ///< 第一个 project 帧
+    int user_line = 0;
+    std::string user_source_line;
     std::string stack_json;   ///< 预序列化的 JSON 帧数组；空 = 无栈
     bool stack_truncated = false;
 };
@@ -175,6 +178,8 @@ struct error_trace {
 void set_trace(error_trace trace);
 void clear_trace() noexcept;
 [[nodiscard]] const error_trace& current_trace() noexcept;
+/// 在已捕获现场上修正稳定 code（例如把 L3 从 script.runtime_error 改成 boundary_validation）。
+void set_trace_code(std::string_view code);
 
 /// script 层安装“从当前 Lua 栈抓现场”的回调。
 /// error 层不直接依赖 Lua；这个回调解决 C++ 侧 L2/L3/L4 没有 lua_State 的问题。

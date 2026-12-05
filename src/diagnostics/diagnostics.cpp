@@ -246,6 +246,18 @@ void write_error_line(const error_record& r) noexcept {
             line += ",\"source_line\":";
             append_json_string(line, r.source_line);
         }
+        if (!r.user_file.empty()) {
+            line += ",\"user_file\":";
+            append_json_string(line, r.user_file);
+        }
+        if (r.user_line > 0) {
+            line += ",\"user_line\":";
+            line += std::to_string(r.user_line);
+        }
+        if (!r.user_source_line.empty()) {
+            line += ",\"user_source_line\":";
+            append_json_string(line, r.user_source_line);
+        }
         if (!r.stack_json.empty()) {
             line += ",\"stack\":";
             line += r.stack_json;

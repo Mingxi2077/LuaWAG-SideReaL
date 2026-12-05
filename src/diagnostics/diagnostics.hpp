@@ -81,6 +81,9 @@ struct error_record {
     std::string_view hook;        ///< 具体钩子名
     std::string_view phase;       ///< load / game_init / frame / collision / ...
     std::string_view source_line; ///< 出错行原文
+    std::string_view user_file;   ///< 第一个 project 帧
+    int user_line = 0;
+    std::string_view user_source_line;
     std::string_view stack_json;  ///< 预序列化的 JSON 帧数组；空 = 不写
     bool stack_truncated = false;
 };

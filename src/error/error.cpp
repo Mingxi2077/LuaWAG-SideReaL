@@ -76,6 +76,10 @@ const error_trace& current_trace() noexcept {
     return g_trace;
 }
 
+void set_trace_code(std::string_view code) {
+    g_trace.code.assign(code.data(), code.size());
+}
+
 void set_trace_provider(trace_capture provider) noexcept {
     g_trace_provider = provider;
 }
@@ -181,6 +185,7 @@ struct pending_raise {
     int line = 0;
     /// 文件在安装根之外（只留 basename）⇒ errors.jsonl 里加 "external":true
     bool external = false;
+    error_trace trace;
 };
 
 pending_raise g_pending;
@@ -239,6 +244,9 @@ void write_record(log::severity sev, error_class cls, std::string_view where,
     r.hook = trace.hook;
     r.phase = trace.phase;
     r.source_line = trace.source_line;
+    r.user_file = trace.user_file;
+    r.user_line = trace.user_line;
+    r.user_source_line = trace.user_source_line;
     r.stack_json = trace.stack_json;
     r.stack_truncated = trace.stack_truncated;
     diagnostics::write_error_line(r);
@@ -267,6 +275,7 @@ void stash_raise(const error_value& e) noexcept {
         g_pending.file.clear();
         g_pending.external = false;
         g_pending.line = 0;
+        g_pending.trace = current_trace();
     } catch (...) {
         g_pending.active = false; // 存不下就当没发生（诊断导出不该影响抛错）
     }
@@ -310,7 +319,7 @@ void flush_pending_raise() noexcept {
         write_record(log::severity::raise, g_pending.cls, g_pending.where,
                      g_pending.got, g_pending.want, g_pending.sentence,
                      g_pending.file, g_pending.line, g_pending.external,
-                     current_trace());
+                     g_pending.trace);
     } catch (...) {
         // 诊断导出失败不是引擎该为之终止的理由。
     }
@@ -320,6 +329,7 @@ void flush_pending_raise() noexcept {
 void fail_boundary(const error_value& e) {
     // 先抓现场：L3 在 lua_error 之后栈就回退了。
     capture_trace();
+    set_trace_code(class_name(e.cls));
 
     // 【锚点与输出】错误文本由 subject/detail 拼出——与 fail_api_misuse 共用同一份
     //   拼装（见本文件上面那段的说明）。
@@ -357,6 +367,7 @@ void fail_boundary(const error_value& e) {
 void fail_host(const error_value& e) {
     // L4 不经过 pcall，必须在 abort 前抓现场。
     capture_trace();
+    set_trace_code(class_name(e.cls));
 
     // 【与 fail_boundary 的差别只有一处】这里**不看** g_hand_back_depth。
     //   调用方已经知道"这次不该活下去"（脚本显式声明致命，或宿主路径）。
@@ -432,6 +443,7 @@ void fail_api_misuse(const error_value& e) {
     // 【级别从哪来】由 e.cls 查表得出（class_severity）。本函数**不判断级别**
     //   —— 那是决策表的事。见 error.hpp 那段"级别是类别的函数"。
     capture_trace();
+    set_trace_code(class_name(e.cls));
     write_record_of(log::severity::warn, e);
     log::warn("error", log::format(subject_of(e), detail_of(e)));
     clear_trace();
