@@ -35,6 +35,7 @@ std::string g_hook;
 std::string g_phase;
 
 constexpr std::size_t kMaxFrames = 24;
+constexpr std::size_t kMaxStackBytes = 8192;
 constexpr std::size_t kMaxSourceLine = 300;
 constexpr std::size_t kMaxFile = 240;
 constexpr std::size_t kMaxFunc = 120;
@@ -220,7 +221,7 @@ void build_trace(lua_State* L) {
             trace.user_source_line = read_source_line(file, ar.currentline);
         }
 
-        if (frame_count >= kMaxFrames) {
+        if (frame_count >= kMaxFrames || stack_json.size() >= kMaxStackBytes) {
             truncated = true;
             break;
         }
