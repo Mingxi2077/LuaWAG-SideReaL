@@ -26,7 +26,10 @@
 #include <vector>
 
 namespace wag::draw {
-void renderer::light_add(const light::light& l) { lights_.push_back(l); }
+void renderer::light_add(const light::light& l) {
+    lights_.push_back(l);
+    frame_lights_.push_back(l);
+}
 
 void renderer::light_clear() noexcept { lights_.clear(); }
 

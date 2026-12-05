@@ -150,6 +150,23 @@ void write_pool_line(const pool_row* rows, std::size_t count) noexcept;
 ///
 /// 【谁负责测量】调用方（帧管线）。本模块只负责**格式化与写出** ——
 ///   它不该知道“睡眠之后”这种时序事实。
+struct light_log_entry {
+    std::string_view kind;
+    double x = 0.0;
+    double y = 0.0;
+    double radius = 0.0;
+    double width = 0.0;
+    std::uint32_t color = 0;
+    double intensity = 0.0;
+    std::int64_t layer = 0;
+    std::string_view reach;
+    std::uint32_t depth = 0;
+    double angle = 0.0;
+    double spread = 0.0;
+    double softness = 0.0;
+    double falloff = 0.0;
+};
+
 struct perf_sample {
     double target_fps = 0.0;      ///< **声明值**（`engine::get_target_fps()`），不是实测
     std::uint32_t containers = 0; ///< 帧末存活对象数（各池之和）
@@ -160,6 +177,12 @@ struct perf_sample {
     std::uint32_t light_occluders = 0;///< 遮挡者存活
     std::uint32_t light_commits = 0;  ///< 本帧合成次数
     double light_fill_ratio = 0.0;    ///< 光图填充 / 光图像素
+    double light_exposure = 0.0;      ///< 当前曝光
+    std::uint32_t light_bands = 0;    ///< 本帧声明带数
+    const light_log_entry* lights = nullptr; ///< 1 Hz 逐灯快照
+    std::size_t light_count = 0;
+    bool has_lights_snapshot = false;
+    bool lights_truncated = false;
 };
 
 /// 写一行 `perf_log.jsonl`。**门禁关闭时什么都不做**。

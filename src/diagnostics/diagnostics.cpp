@@ -418,6 +418,54 @@ void write_perf_line(const perf_sample& s) noexcept {
         line += std::to_string(s.light_commits);
         line += ",\"light_fill_ratio\":";
         append_double(line, s.light_fill_ratio, "%.3f");
+        line += ",\"light_exposure\":";
+        append_double(line, s.light_exposure, "%.3f");
+        line += ",\"light_bands\":";
+        line += std::to_string(s.light_bands);
+
+        // 逐灯快照只在约 1 Hz 的采样行出现；普通帧省略，避免日志膨胀。
+        if (s.has_lights_snapshot) {
+            line += ",\"lights\":[";
+            for (std::size_t i = 0; i < s.light_count; ++i) {
+                const light_log_entry& l = s.lights[i];
+                if (i > 0) {
+                    line += ',';
+                }
+                line += "{\"kind\":";
+                append_json_string(line, l.kind);
+                line += ",\"x\":";
+                append_double(line, l.x, "%.3f");
+                line += ",\"y\":";
+                append_double(line, l.y, "%.3f");
+                line += ",\"radius\":";
+                append_double(line, l.radius, "%.3f");
+                line += ",\"width\":";
+                append_double(line, l.width, "%.3f");
+                line += ",\"color\":";
+                line += std::to_string(l.color);
+                line += ",\"intensity\":";
+                append_double(line, l.intensity, "%.4f");
+                line += ",\"layer\":";
+                line += std::to_string(l.layer);
+                line += ",\"reach\":";
+                append_json_string(line, l.reach);
+                line += ",\"depth\":";
+                line += std::to_string(l.depth);
+                line += ",\"angle\":";
+                append_double(line, l.angle, "%.3f");
+                line += ",\"spread\":";
+                append_double(line, l.spread, "%.3f");
+                line += ",\"softness\":";
+                append_double(line, l.softness, "%.3f");
+                line += ",\"falloff\":";
+                append_double(line, l.falloff, "%.3f");
+                line += '}';
+            }
+            line += ']';
+            if (s.lights_truncated) {
+                line += ",\"lights_truncated\":true";
+            }
+        }
         line += "}\n";
 
         std::fwrite(line.data(), 1, line.size(), f);

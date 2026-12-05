@@ -42,8 +42,10 @@
 // 这个头只提供空宏 ⇒ 本文件编译结果与接入前完全一致。
 #include "devtools/seam.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -381,6 +383,45 @@ void frame_pipeline::run_one_frame(engine& eng) {
         sample.light_occluders = ls.occluders;
         sample.light_commits = ls.commits;
         sample.light_fill_ratio = ls.fill_ratio;
+        sample.light_exposure = eng.renderer().light_exposure();
+        sample.light_bands = ls.bands;
+
+        // 逐灯快照约 1 Hz；普通帧不写数组，避免 perf_log 膨胀。
+        std::vector<wag::diagnostics::light_log_entry> light_entries;
+        const auto& frame_lights = eng.renderer().frame_lights();
+        constexpr std::size_t kMaxLightEntries = 64;
+        sample.has_lights_snapshot = (fs.frame_count % 60 == 0);
+        if (sample.has_lights_snapshot) {
+            const std::size_t n = std::min(frame_lights.size(), kMaxLightEntries);
+            light_entries.reserve(n);
+            for (std::size_t i = 0; i < n; ++i) {
+                const light::light& l = frame_lights[i];
+                wag::diagnostics::light_log_entry e;
+                switch (l.k) {
+                case light::kind::cone: e.kind = "cone"; break;
+                case light::kind::beam: e.kind = "beam"; break;
+                case light::kind::quad: e.kind = "quad"; break;
+                default: e.kind = "point"; break;
+                }
+                e.x = l.x;
+                e.y = l.y;
+                e.radius = l.radius;
+                e.width = l.width;
+                e.color = l.color;
+                e.intensity = l.intensity;
+                e.layer = l.layer;
+                e.reach = (l.r == light::reach::self_only) ? "self_only" : "below";
+                e.depth = l.depth;
+                e.angle = l.angle;
+                e.spread = l.spread;
+                e.softness = l.softness;
+                e.falloff = l.falloff;
+                light_entries.push_back(e);
+            }
+            sample.lights = light_entries.data();
+            sample.light_count = light_entries.size();
+            sample.lights_truncated = frame_lights.size() > kMaxLightEntries;
+        }
 
         if (ls.over_lights || ls.over_fill || ls.over_commits) {
             std::string got;
