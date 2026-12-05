@@ -444,6 +444,8 @@ bool state::call_collision(int ref, const std::uint64_t* flat, std::size_t n,
         return false;
     }
     const int base = lua_gettop(L_);
+    lua_pushcfunction(L_, &traceback_handler);
+    const int trace_index = lua_gettop(L_);
     lua_rawgeti(L_, LUA_REGISTRYINDEX, ref);
     lua_createtable(L_, static_cast<int>(n), 0);
     for (std::size_t i = 0; i < n; ++i) {
@@ -452,7 +454,8 @@ bool state::call_collision(int ref, const std::uint64_t* flat, std::size_t n,
     }
  // 【E8 记账】碰撞回调里也可能触到边界错误
     wag::hand_back_scope hand_back;
-    const int rc = lua_pcall(L_, 1, 0, 0);
+    begin_trace("script.collision_error", "on_collision", "collision");
+    const int rc = lua_pcall(L_, 1, 0, trace_index);
     if (rc != 0) {
         const char* msg = lua_tostring(L_, -1);
         if (error != nullptr) {
@@ -461,6 +464,7 @@ bool state::call_collision(int ref, const std::uint64_t* flat, std::size_t n,
         lua_settop(L_, base);
         return false;
     }
+    end_trace();
     lua_settop(L_, base);
     return true;
 #else
