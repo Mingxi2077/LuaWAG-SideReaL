@@ -75,6 +75,14 @@ struct error_record {
     int line = 0;              ///< 脚本行号；<= 0 ⇒ JSON `null`
     /// 这个文件在**安装根之外**（只写 basename）⇒ JSON 里加 `"external":true`。
     bool external = false;
+
+    // ---- 错误现场（V3 §17，均可选）----
+    std::string_view code;        ///< 稳定错误代码
+    std::string_view hook;        ///< 具体钩子名
+    std::string_view phase;       ///< load / game_init / frame / collision / ...
+    std::string_view source_line; ///< 出错行原文
+    std::string_view stack_json;  ///< 预序列化的 JSON 帧数组；空 = 不写
+    bool stack_truncated = false;
 };
 
 /// 设置输出根（**exe 所在目录**）。本模块自己拼 `debug/errors.jsonl`。

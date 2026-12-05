@@ -155,6 +155,30 @@ struct error_value {
     std::string_view sentence;
 };
 
+/// 错误现场（v3 §17）。由 script 层在错误点捕获，error 层只负责落盘。
+///
+/// 【为什么字符串是“拥有”的】stack_json / source_line 来自 Lua 栈与文件，
+///   longjmp 之后临时视图不可靠；这里用自有字符串保证捕获点生命周期。
+struct error_trace {
+    std::string code;         ///< 稳定错误代码，如 script.runtime_error
+    std::string hook;         ///< 具体钩子名，如 on_frame_main
+    std::string phase;        ///< load / game_init / frame / collision / ...
+    std::string source_line;  ///< 出错行原文
+    std::string stack_json;   ///< 预序列化的 JSON 帧数组；空 = 无栈
+    bool stack_truncated = false;
+};
+
+/// 当前错误现场；由 script 层在错误点写入，error 层读取后落盘。
+void set_trace(error_trace trace);
+void clear_trace() noexcept;
+[[nodiscard]] const error_trace& current_trace() noexcept;
+
+/// script 层安装“从当前 Lua 栈抓现场”的回调。
+/// error 层不直接依赖 Lua；这个回调解决 C++ 侧 L2/L3/L4 没有 lua_State 的问题。
+using trace_capture = void (*)();
+void set_trace_provider(trace_capture provider) noexcept;
+void capture_trace();
+
 // -----------------------------------------------------------------------------
 //  三个入口（C++ 侧）
 //

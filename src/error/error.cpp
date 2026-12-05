@@ -26,10 +26,14 @@
 #include <cstddef>
 #include <cstdlib>
 #include <string>
+#include <utility>
 
 namespace wag {
 
 namespace {
+
+error_trace g_trace;
+trace_capture g_trace_provider = nullptr;
 
 // -----------------------------------------------------------------------------
 //  unreachable_terminate —— 让控制流显式终止
@@ -59,6 +63,28 @@ namespace {
 }
 
 } // namespace
+
+void set_trace(error_trace trace) {
+    g_trace = std::move(trace);
+}
+
+void clear_trace() noexcept {
+    g_trace = {};
+}
+
+const error_trace& current_trace() noexcept {
+    return g_trace;
+}
+
+void set_trace_provider(trace_capture provider) noexcept {
+    g_trace_provider = provider;
+}
+
+void capture_trace() {
+    if (g_trace_provider != nullptr) {
+        g_trace_provider();
+    }
+}
 
 // =============================================================================
 //  名字表
@@ -198,7 +224,7 @@ namespace {
 void write_record(log::severity sev, error_class cls, std::string_view where,
                   std::string_view got, std::string_view want,
                   std::string_view sentence, std::string_view file, int line,
-                  bool external = false) {
+                  bool external, const error_trace& trace) {
     diagnostics::error_record r;
     r.level = log::severity_name(sev);
     r.cls = class_name(cls);
@@ -209,15 +235,23 @@ void write_record(log::severity sev, error_class cls, std::string_view where,
     r.file = file;
     r.line = line;
     r.external = external;
+    r.code = trace.code;
+    r.hook = trace.hook;
+    r.phase = trace.phase;
+    r.source_line = trace.source_line;
+    r.stack_json = trace.stack_json;
+    r.stack_truncated = trace.stack_truncated;
     diagnostics::write_error_line(r);
 }
 
 /// `error_value` → 记录。`sentence` 用 `subject_of`（就是"给人读的那一句"）。
 void write_record_of(log::severity sev, const error_value& e,
                      std::string_view file = {}, int line = 0,
-                     bool external = false) {
+                     bool external = false,
+                     const error_trace* trace = nullptr) {
     const std::string subject = subject_of(e);
-    write_record(sev, e.cls, e.where, e.got, e.want, subject, file, line, external);
+    write_record(sev, e.cls, e.where, e.got, e.want, subject, file, line,
+                 external, trace != nullptr ? *trace : current_trace());
 }
 
 } // namespace
@@ -275,7 +309,8 @@ void flush_pending_raise() noexcept {
     try {
         write_record(log::severity::raise, g_pending.cls, g_pending.where,
                      g_pending.got, g_pending.want, g_pending.sentence,
-                     g_pending.file, g_pending.line, g_pending.external);
+                     g_pending.file, g_pending.line, g_pending.external,
+                     current_trace());
     } catch (...) {
         // 诊断导出失败不是引擎该为之终止的理由。
     }

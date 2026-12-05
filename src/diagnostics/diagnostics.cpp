@@ -229,6 +229,31 @@ void write_error_line(const error_record& r) noexcept {
             line += ",\"external\":true";
         }
 
+        // ---- 错误现场（V3 §17）----
+        if (!r.code.empty()) {
+            line += ",\"code\":";
+            append_json_string(line, r.code);
+        }
+        if (!r.hook.empty()) {
+            line += ",\"hook\":";
+            append_json_string(line, r.hook);
+        }
+        if (!r.phase.empty()) {
+            line += ",\"phase\":";
+            append_json_string(line, r.phase);
+        }
+        if (!r.source_line.empty()) {
+            line += ",\"source_line\":";
+            append_json_string(line, r.source_line);
+        }
+        if (!r.stack_json.empty()) {
+            line += ",\"stack\":";
+            line += r.stack_json;
+        }
+        if (r.stack_truncated) {
+            line += ",\"stack_truncated\":true";
+        }
+
         line += ",\"sentence\":";
         append_json_string(line, r.sentence);
         line += "}\n";
