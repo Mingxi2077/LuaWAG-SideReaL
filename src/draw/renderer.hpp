@@ -720,6 +720,9 @@ public:
         std::uint32_t commits = 0;     ///< 本帧合成次数
         std::uint64_t fill_px = 0;     ///< 本帧光图填充像素
         double fill_ratio = 0.0;       ///< fill_px / 光图像素
+        double cpu_ms = 0.0;           ///< 本帧 light.commit CPU 总耗时
+        double mask_ms = 0.0;          ///< 其中遮蔽图 CPU 耗时
+        double composite_ms = 0.0;     ///< 其中合成 CPU 耗时
         bool over_lights = false;      ///< 本帧跨过 >256
         bool over_fill = false;        ///< 本帧跨过 >32×
         bool over_commits = false;     ///< 本帧跨过 >8
@@ -1469,6 +1472,9 @@ private:
     std::uint32_t frame_commits_ = 0;
     std::uint32_t frame_lights_max_ = 0;
     std::uint64_t frame_fill_px_ = 0;
+    double frame_light_cpu_ms_ = 0.0;
+    double frame_light_mask_ms_ = 0.0;
+    double frame_light_composite_ms_ = 0.0;
     bool warned_light_count_ = false;
     bool warned_fill_ = false;
     bool warned_commits_ = false;

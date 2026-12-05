@@ -642,6 +642,9 @@ void renderer::begin_frame(const space::transform& transform,
     frame_commits_ = 0;
     frame_lights_max_ = 0;
     frame_fill_px_ = 0;
+    frame_light_cpu_ms_ = 0.0;
+    frame_light_mask_ms_ = 0.0;
+    frame_light_composite_ms_ = 0.0;
     frame_lights_.clear();
     new_over_lights_ = false;
     new_over_fill_ = false;

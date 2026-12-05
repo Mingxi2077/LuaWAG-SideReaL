@@ -385,6 +385,9 @@ void frame_pipeline::run_one_frame(engine& eng) {
         sample.light_fill_ratio = ls.fill_ratio;
         sample.light_exposure = eng.renderer().light_exposure();
         sample.light_bands = ls.bands;
+        sample.light_cpu_ms = ls.cpu_ms;
+        sample.light_mask_ms = ls.mask_ms;
+        sample.light_composite_ms = ls.composite_ms;
 
         // 逐灯快照约 1 Hz；普通帧不写数组，避免 perf_log 膨胀。
         std::vector<wag::diagnostics::light_log_entry> light_entries;

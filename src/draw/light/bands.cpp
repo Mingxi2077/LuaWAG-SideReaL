@@ -21,6 +21,7 @@
 #include <SDL3/SDL_opengl.h>
 #endif
 
+#include <chrono>
 #include <string>
 #include <utility>
 #include <vector>
@@ -74,6 +75,11 @@ bool renderer::light_commit(const std::string& id, std::string& err) {
         err = "band「" + id + "」本帧已经 commit 过";
         return false;
     }
+    const auto cpu_start = std::chrono::steady_clock::now();
+    const auto finish_cpu = [this, &cpu_start] {
+        frame_light_cpu_ms_ += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - cpu_start).count();
+    };
     std::vector<light::light> selected;
     std::vector<light::light> rest;
     selected.reserve(lights_.size());
@@ -94,6 +100,7 @@ bool renderer::light_commit(const std::string& id, std::string& err) {
     }
     if (selected.empty()) {
         band_mask_active_ = false;
+        finish_cpu();
         return true;
     }
     bool has_self_only = false;
@@ -120,6 +127,7 @@ bool renderer::light_commit(const std::string& id, std::string& err) {
     render_light_pass_(); // 内部会清空 lights_
     band_mask_active_ = false;
     lights_ = std::move(rest);
+    finish_cpu();
     return true;
 }
 
@@ -153,6 +161,9 @@ renderer::light_stats_snapshot renderer::take_light_stats() noexcept {
     s.commits = frame_commits_;
     s.fill_px = frame_fill_px_;
     s.fill_ratio = light_fill_ratio_();
+    s.cpu_ms = frame_light_cpu_ms_;
+    s.mask_ms = frame_light_mask_ms_;
+    s.composite_ms = frame_light_composite_ms_;
     s.over_lights = new_over_lights_;
     s.over_fill = new_over_fill_;
     s.over_commits = new_over_commits_;
