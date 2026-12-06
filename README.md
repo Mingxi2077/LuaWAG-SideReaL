@@ -1,6 +1,6 @@
 # LuaWAG-SideReaL
 
-SideReaL 从 LuaWAG v0.2.0 分支开发。首项功能是二维实例批，开发顺序与兼容边界见[引擎主线](引擎主线.md)。下方保留上游介绍与构建说明。
+SideReaL 从 LuaWAG v0.2.0 分支开发，核心引擎现已对齐上游 v0.2.1。首项功能是二维实例批，开发顺序与兼容边界见[引擎主线](引擎主线.md)。下方保留上游介绍与构建说明。
 
 在 `GameInit` 中创建可跨帧复用的批。下面的例子使用引擎白纹理绘制两个 4×4 方块。
 
@@ -49,7 +49,7 @@ python -B tests/run_instance_batch.py
 python -B tests/run_author_contracts.py
 ```
 
-玩家位于 `build/release/bin/LuaWAG-Luminosa-ver0.2.0/LuaWAG.exe`。该目录名沿用上游布局，Windows 产品名称和启动日志标识 LuaWAG-SideReaL。回归会编译自己的测试探针，运行独立玩家并读取像素和 GL 图元数。
+玩家位于 `build/release/bin/LuaWAG-Luminosa-ver0.2.1/LuaWAG.exe`。该目录名沿用上游布局，Windows 产品名称和启动日志标识 LuaWAG-SideReaL。回归会编译自己的测试探针，运行独立玩家并读取像素和 GL 图元数。
 
 玩家默认解释执行。启动时加 `--lua-jit` 可让 LuaJIT 编译热点脚本循环，脚本重载后沿用本次启动的执行模式。原生批写和 GL 提交共用同一实现。启动日志会记录实际执行模式。用 `python -B tests/run_instance_batch.py --lua-jit` 可在 JIT 模式运行同一套回归。
 
@@ -191,7 +191,7 @@ The first build compiles everything; after that Ninja rebuilds only changed file
 ### 4. Output
 
 ```text
-build/Release/bin/LuaWAG-Luminosa-ver0.2.0/LuaWAG.exe
+build/Release/bin/LuaWAG-Luminosa-ver0.2.1/LuaWAG.exe
 ```
 
 After the build, `runtime/Luminosa/` is copied next to the executable, so that directory can be launched directly.
@@ -201,7 +201,7 @@ This build is an **empty engine**: `runtime/Luminosa/` currently contains only t
 Actual content lives in the Release package (the splash screen and SeedGame sample) or in the repository's `Projects/` directory. See `Projects/README.md` for the folder-as-cartridge layout.
 
 ```bash
-./build/Release/bin/LuaWAG-Luminosa-ver0.2.0/LuaWAG.exe
+./build/Release/bin/LuaWAG-Luminosa-ver0.2.1/LuaWAG.exe
 ```
 
 ### Troubleshooting
@@ -435,7 +435,7 @@ cmake --build build/Release
 ### 4. 产物
 
 ```text
-build/Release/bin/LuaWAG-Luminosa-ver0.2.0/LuaWAG.exe
+build/Release/bin/LuaWAG-Luminosa-ver0.2.1/LuaWAG.exe
 ```
 
 构建完成后，`runtime/Luminosa/` 会自动复制到 exe 旁边，所以这个目录可以直接启动。
@@ -445,7 +445,7 @@ build/Release/bin/LuaWAG-Luminosa-ver0.2.0/LuaWAG.exe
 实际内容在 Release 包（启动画面 + SeedGame 示例）或仓库根目录的 `Projects/` 文件夹里。卡带式目录的用法见 `Projects/README.md`。
 
 ```bash
-./build/Release/bin/LuaWAG-Luminosa-ver0.2.0/LuaWAG.exe
+./build/Release/bin/LuaWAG-Luminosa-ver0.2.1/LuaWAG.exe
 ```
 
 ### 常见问题

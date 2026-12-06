@@ -262,7 +262,7 @@ if __name__ == "__main__":
     parser.add_argument("action", choices=("run", "score"))
     parser.add_argument("session", type=lambda p: Path(p).resolve())
     parser.add_argument("--duel", type=Path, default=ROOT.parent / "cpu-duel")
-    parser.add_argument("--player", type=Path, default=ROOT / "build/release/bin/LuaWAG-Luminosa-ver0.2.0")
+    parser.add_argument("--player", type=Path, default=ROOT / "build/release/bin/LuaWAG-Luminosa-ver0.2.1")
     parser.add_argument("--jit", action="store_true")
     parser.add_argument("--integer-variant", choices=("original", "periodic", "u32"), default="original",
                         help="SideReaL state fixture; u32 builds a benchmark module and times the full table round trip")
