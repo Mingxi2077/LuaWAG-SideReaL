@@ -24,10 +24,11 @@ def tone(path, rate, channels, loop=False):
         out.writeframes(pcm.tobytes())
 
 
-def run_player(player, cwd, env, jit=False):
+def run_player(player, cwd, env, jit=False, arguments=()):
     cmd = [player, "--no-focus-pause", "--non-interactive"]
     if jit:
         cmd.append("--lua-jit")
+    cmd.extend(arguments)
     si = subprocess.STARTUPINFO()
     si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     with (cwd / "launch.log").open("wb") as output:
@@ -62,7 +63,26 @@ def main():
     p.add_argument("--build-dir", type=Path, default=fixtures.ROOT / "build/release")
     args = p.parse_args()
     build = args.build_dir.resolve()
-    exe, = (build / "bin").glob("*/LuaWAG.exe")
+    cache = (build / "CMakeCache.txt").read_text(encoding="utf-8")
+    lua_include = next(
+        line.split("=", 1)[1]
+        for line in cache.splitlines()
+        if line.startswith("WAG_LUAJIT_INCLUDE_DIR:PATH=")
+    )
+    luajit = Path(lua_include).parent / "bin" / "luajit.exe"
+    subprocess.run(
+        [str(luajit), str(fixtures.ROOT / "tests/seedgame_frame_lines.lua")],
+        cwd=fixtures.ROOT,
+        check=True,
+    )
+    version = next(
+        line.split("=", 1)[1]
+        for line in cache.splitlines()
+        if line.startswith("CMAKE_PROJECT_VERSION:STATIC=")
+    )
+    exe = build / "bin" / f"LuaWAG-Luminosa-ver{version}" / "LuaWAG.exe"
+    if not exe.is_file():
+        raise FileNotFoundError(exe)
     with tempfile.TemporaryDirectory(dir=build, prefix="author-") as tmp:
         work = Path(tmp)
         package = work / "作者游戏包"
@@ -90,6 +110,7 @@ def main():
             if (cwd / "numbers.ok").read_bytes() != b"negative zero and saved number OK\n":
                 raise ValueError("numeric representation receipt missing")
             print(f"Numeric representation passed (JIT={jit}).", flush=True)
+
         shutil.copy2(fixtures.TESTS / "audio_import.lua", proj / "main.lua")
         shutil.copy2(fixtures.ROOT/"Projects/SeedGame/audio/game.ogg",proj/"game.ogg")
         (proj/"broken.wav").write_bytes(b"not a WAVE")
@@ -113,6 +134,47 @@ def main():
             if mode=="strict" and active!=control:
                 raise ValueError("canonical import changed the original playback")
             print(f"WAV {mode} passed.",flush=True)
+
+        example = fixtures.ROOT / "Projects/SeedGame"
+        for module in example.glob("*.lua"):
+            shutil.copy2(module, proj / module.name)
+        shutil.copy2(fixtures.TESTS / "seedgame_replay.lua", proj / "zz_seedgame_replay.lua")
+        shutil.copytree(example / "shaders", proj / "shaders", dirs_exist_ok=True)
+        audio = proj / "audio"
+        audio.mkdir(exist_ok=True)
+        shutil.copy2(fixtures.TESTS / "seedgame-tone.ogg", audio / "game.ogg")
+        for name in ("se_cancel00.wav", "se_ch02.wav", "se_bonus.wav"):
+            with wave.open(str(audio / name), "wb") as sound:
+                sound.setparams((2, 2, 44100, 0, "NONE", ""))
+                sound.writeframes(b"\x00\x04" * 2048)
+        fonts = Path(os.environ["WINDIR"]) / "Fonts"
+        font = fonts / "simhei.ttf"
+        if not font.is_file():
+            font = fonts / "segoeui.ttf"
+        shutil.copy2(font, proj / "江西拙楷2.0.ttf")
+        (package / "debug").mkdir(exist_ok=True)
+        cwd = work / "seedgame-replay"
+        cwd.mkdir()
+        run_player(player, cwd, env, arguments=(f"--control={package / 'debug'}",))
+        log = package / "engine.log"
+        lines = log.read_text(encoding="utf-8-sig").splitlines() if log.is_file() else []
+        receipts = [
+            line.split("][script] ", 1)[1]
+            for line in lines if "][script] seedgame-replay " in line
+        ]
+        expected = [
+            "seedgame-replay recorded and saved five steps",
+            "seedgame-replay menu playback and resume matched five steps",
+            "seedgame-replay control start advanced step one in its command round",
+            "seedgame-replay control playback and resume matched five steps",
+            "seedgame-replay PASS",
+        ]
+        errors = [line for line in lines if line.startswith(("[L2]", "[L3]", "[L4]"))]
+        if receipts != expected or errors:
+            raise ValueError(
+                f"SeedGame replay receipts mismatch: {receipts!r}; errors={errors!r}"
+            )
+        print("SeedGame replay, pause isolation, and control transitions passed.", flush=True)
 
 
 if __name__=="__main__":

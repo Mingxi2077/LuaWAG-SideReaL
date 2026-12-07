@@ -1,6 +1,6 @@
 # LuaWAG-SideReaL
 
-SideReaL 从 LuaWAG v0.2.0 分支开发，核心引擎现已对齐上游 v0.2.1。首项功能是二维实例批，开发顺序与兼容边界见[引擎主线](引擎主线.md)。下方保留上游介绍与构建说明。
+SideReaL 从 LuaWAG v0.2.0 分支开发，核心引擎现已对齐上游 v0.2.1。首项功能是二维实例批。下方保留上游介绍与构建说明。
 
 在 `GameInit` 中创建可跨帧复用的批。下面的例子使用引擎白纹理绘制两个 4×4 方块。
 
@@ -130,7 +130,7 @@ You can then play a bullet-hell action game sample with a built-in replay system
 
 You can modify the sample game's code, or use it as a reference to build your game from scratch.
 
-For details, see the [API manual](./doc/).
+For API details, see the upstream LuaWAG v0.2.1 documentation.
 
 ## Building from Source
 
@@ -374,7 +374,7 @@ LuaWAG 不试图替开发者决定“世界应该是什么样”。重力、维�
 
 你可以修改这个游戏示例的代码。也可以参考其代码从零开发你的游戏。
 
-详细内容请参阅[API手册](./doc/)
+API 以 LuaWAG v0.2.1 上游公开接口为准。
 
 ## 从源码构建
 

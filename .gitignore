@@ -50,3 +50,9 @@ desktop.ini
 
 #各种时尚小垃圾
 /内部Projects/
+
+# ---- 开发草稿（保留本地，不发布）----
+/doc/
+/引擎主线.md
+__pycache__/
+*.pyc

@@ -283,9 +283,9 @@ mutating Lua state directly from a background thread
 
 ## Further Reading
 
-- [Timing and Frame Lines](doc/30-时序与时间/时序与帧线.md)
-- [Pause and Resume](doc/30-时序与时间/暂停与恢复.md)
-- [Errors and Diagnostics](doc/70-错误与诊断/错误的四档.md)
+- [Timing and Frame Lines](https://github.com/LingChingicecraft/LuaWAG/tree/main/doc/30-%E6%97%B6%E5%BA%8F%E4%B8%8E%E6%97%B6%E9%97%B4)
+- [Pause and Resume](https://github.com/LingChingicecraft/LuaWAG/blob/main/doc/30-%E6%97%B6%E5%BA%8F%E4%B8%8E%E6%97%B6%E9%97%B4/%E6%9A%82%E5%81%9C%E4%B8%8E%E6%81%A2%E5%A4%8D.md)
+- [Errors and Diagnostics](https://github.com/LingChingicecraft/LuaWAG/tree/main/doc/70-%E9%94%99%E8%AF%AF%E4%B8%8E%E8%AF%8A%E6%96%AD)
 - [README](README.md)
 
 # 简体中文
@@ -566,9 +566,9 @@ dtg = 1/60
 
 ## 继续阅读
 
-- [时序与帧线](doc/30-时序与时间/时序与帧线.md)
-- [暂停与恢复](doc/30-时序与时间/暂停与恢复.md)
-- [错误与诊断](doc/70-错误与诊断/错误的四档.md)
+- [时序与帧线](https://github.com/LingChingicecraft/LuaWAG/tree/main/doc/30-%E6%97%B6%E5%BA%8F%E4%B8%8E%E6%97%B6%E9%97%B4)
+- [暂停与恢复](https://github.com/LingChingicecraft/LuaWAG/blob/main/doc/30-%E6%97%B6%E5%BA%8F%E4%B8%8E%E6%97%B6%E9%97%B4/%E6%9A%82%E5%81%9C%E4%B8%8E%E6%81%A2%E5%A4%8D.md)
+- [错误与诊断](https://github.com/LingChingicecraft/LuaWAG/tree/main/doc/70-%E9%94%99%E8%AF%AF%E4%B8%8E%E8%AF%8A%E6%96AD)
 - [README](README.md)
 
 

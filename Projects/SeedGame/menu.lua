@@ -82,9 +82,7 @@ local function goto_node(id)
 end
 
 -- 对外暴露的结点切换入口。
-function menu.goto(id)
-    return goto_node(id)
-end
+menu["goto"] = goto_node
 
 -- 菜单索引向下循环。
 local function wrap_index(index, count)
